@@ -26,9 +26,9 @@ export default function CollectionSubNav({
   return (
     <nav
       aria-label="Primary Navigation"
-      className="w-full bg-white border-b border-gray-100"
+      className="w-full bg-white border-b border-gray-200"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-8 py-2 flex items-center justify-center gap-2 sm:gap-5 overflow-x-auto text-xs sm:text-[13px]">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-center gap-2 sm:gap-5 overflow-x-auto text-xs sm:text-[13px]">
         {NAV_ITEMS.map((item) => {
           const active = item.label === "Home" && isHomeActive;
 
@@ -40,13 +40,13 @@ export default function CollectionSubNav({
                 onClick={() => onSelectCollection("All")}
                 style={
                   active
-                    ? { backgroundColor: "#7C3AED" }
+                    ? { backgroundColor: "#2E1065" }
                     : undefined
                 }
                 className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full font-bold whitespace-nowrap cursor-pointer transition ${
                   active
                     ? "text-white shadow-xs"
-                    : "text-gray-700 hover:text-[#7C3AED]"
+                    : "text-gray-800 hover:text-[#2E1065]"
                 }`}
               >
                 <span>{item.icon}</span>
@@ -62,12 +62,12 @@ export default function CollectionSubNav({
               onClick={() => {
                 if (item.filter) onSelectCollection(item.filter);
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold text-gray-800 hover:text-[#7C3AED] whitespace-nowrap transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold text-gray-800 hover:text-[#2E1065] whitespace-nowrap transition"
             >
               <span>{item.label}</span>
               {item.hasCaret && <span className="text-[10px] text-gray-500">⌄</span>}
               {item.hot && (
-                <span className="bg-red-500 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-full leading-none">
+                <span className="bg-red-600 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-full leading-none">
                   Hot
                 </span>
               )}

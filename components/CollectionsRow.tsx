@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { CollectionItem } from "@/data/storeData";
 import { resolveMediaUrl } from "@/data/storeConfig";
 
@@ -24,14 +25,17 @@ const DEFAULT_8_CATEGORIES: {
   { label: "Gaming", filterValue: "Gaming Accessories", icon: "🎮" },
 ];
 
+const REPEAT_COUNT = 6;
+const ITEM_STEP_PX = 184; // 164px item width + 20px (gap-5)
+
 export default function CollectionsRow({
   collections,
   selectedCollection,
   onSelectCollection,
 }: CollectionsRowProps) {
-  const cards =
+  const baseCards =
     collections && collections.length > 0
-      ? collections.slice(0, 8).map((c, idx) => ({
+      ? collections.map((c, idx) => ({
           label: c.label,
           filterValue: c.filterValue,
           imagePath: c.imagePath,
@@ -46,79 +50,221 @@ export default function CollectionsRow({
           fallbackIcon: c.icon,
         }));
 
+  const count = baseCards.length;
+  const centerStart = count * 2;
+
+  const [slideIndex, setSlideIndex] = useState(centerStart);
+  const [enableTransition, setEnableTransition] = useState(true);
+  const [isPaused, setIsPaused] = useState(false);
+
   const isFiltered =
     selectedCollection !== "" && selectedCollection !== "All";
 
-  return (
-    <section id="collections-section" className="space-y-3.5">
-      {/* Section Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <span
-            style={{ backgroundColor: "#7C3AED" }}
-            className="w-1.5 h-6 rounded-full"
-          />
-          <h2 className="text-lg sm:text-xl font-black text-[#111827] tracking-tight">
-            {isFiltered ? selectedCollection : "Shop By Categories"}
-          </h2>
-        </div>
+  const loopCards = Array.from({ length: REPEAT_COUNT }, () => baseCards).flat();
 
-        <button
-          type="button"
-          onClick={() => onSelectCollection("All")}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-gray-200 hover:border-[#7C3AED] text-[#7C3AED] text-xs font-bold cursor-pointer transition"
-        >
-          <span>View All Categories</span>
-          <span>→</span>
-        </button>
+  useEffect(() => {
+    setEnableTransition(false);
+    setSlideIndex(count * 2);
+  }, [count]);
+
+  useEffect(() => {
+    if (isPaused || isFiltered || count <= 1) return;
+
+    const timer = setInterval(() => {
+      setEnableTransition(true);
+      setSlideIndex((prev) => prev + 1);
+    }, 2500);
+
+    return () => clearInterval(timer);
+  }, [isPaused, isFiltered, count]);
+
+  const recenterIfNeeded = (idx: number) => {
+    if (count <= 1) return;
+    if (idx <= count || idx >= count * (REPEAT_COUNT - 1)) {
+      const normalized = ((idx % count) + count) % count;
+      const recentered = count * 2 + normalized;
+      requestAnimationFrame(() => {
+        setEnableTransition(false);
+        setSlideIndex(recentered);
+      });
+    }
+  };
+
+  const handleTransitionEnd = () => {
+    recenterIfNeeded(slideIndex);
+  };
+
+  const handlePrev = () => {
+    if (count <= 1) return;
+    setEnableTransition(true);
+    setSlideIndex((prev) => {
+      const next = prev - 1;
+      if (next <= 1) {
+        const normalized = ((next % count) + count) % count;
+        const safeBase = count * 2 + normalized;
+        requestAnimationFrame(() => {
+          setEnableTransition(false);
+          setSlideIndex(safeBase - 1);
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleNext = () => {
+    if (count <= 1) return;
+    setEnableTransition(true);
+    setSlideIndex((prev) => {
+      const next = prev + 1;
+      if (next >= count * (REPEAT_COUNT - 1)) {
+        const normalized = ((next % count) + count) % count;
+        const safeBase = count * 2 + normalized;
+        requestAnimationFrame(() => {
+          setEnableTransition(false);
+          setSlideIndex(safeBase + 1);
+        });
+      }
+      return next;
+    });
+  };
+
+  return (
+    <section
+      id="collections-section"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      className="space-y-5"
+    >
+      {/* Section Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="w-1.5 h-9 rounded-full bg-gradient-to-b from-[#38BDF8] to-[#2563EB] shadow-[0_0_14px_rgba(56,189,248,0.75)]" />
+          <div>
+            <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight leading-tight">
+              {isFiltered ? (
+                selectedCollection
+              ) : (
+                <>
+                  Shop By{" "}
+                  <span className="text-[#38BDF8]">Categories</span>
+                </>
+              )}
+            </h2>
+            <p className="text-xs sm:text-[13px] text-slate-300 mt-0.5">
+              {isFiltered
+                ? "Showing filtered collection items"
+                : "Browse top-rated smart accessories & gadgets"}
+            </p>
+          </div>
+        </div>
       </div>
 
-      {/* 8-Card Grid */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))",
-          gap: "12px",
-        }}
-      >
-        {cards.map((col) => {
-          const active =
-            selectedCollection.toLowerCase() === col.filterValue.toLowerCase();
-          const imgSrc = col.imagePath
-            ? resolveMediaUrl(col.imagePath, "")
-            : "";
-
-          return (
+      {/* Smooth Endless Sliding Circle Carousel with Side Middle < > Controls */}
+      <div className="relative px-4 sm:px-6">
+        {count > 1 && (
+          <>
             <button
               type="button"
-              key={col.label}
-              onClick={() =>
-                onSelectCollection(active ? "All" : col.filterValue)
-              }
-              style={
-                active
-                  ? { borderColor: "#7C3AED", backgroundColor: "#F5F3FF" }
-                  : undefined
-              }
-              className="bg-white rounded-2xl border border-gray-100 hover:border-[#7C3AED] p-3 flex flex-col items-center justify-between text-center shadow-2xs hover:shadow-sm cursor-pointer transition"
+              onClick={handlePrev}
+              aria-label="Previous categories"
+              className="flex items-center justify-center w-11 h-11 rounded-full bg-white text-neutral-900 hover:bg-[#2563EB] hover:text-white hover:border-[#38BDF8] hover:shadow-[0_0_20px_rgba(37,99,235,0.65)] shadow-[0_8px_24px_rgba(0,0,0,0.35)] border border-slate-200 cursor-pointer transition-all duration-200 absolute -left-2 sm:-left-4 top-1/2 -translate-y-1/2 z-20"
             >
-              <div className="w-full h-20 rounded-xl bg-gray-50 flex items-center justify-center overflow-hidden mb-2 p-1">
-                {imgSrc ? (
-                  <img
-                    src={imgSrc}
-                    alt={col.label}
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <span className="text-3xl">{col.fallbackIcon}</span>
-                )}
-              </div>
-              <span className="text-[11px] sm:text-xs font-bold text-gray-800 line-clamp-1">
-                {col.label}
-              </span>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-5 h-5"
+              >
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
             </button>
-          );
-        })}
+
+            <button
+              type="button"
+              onClick={handleNext}
+              aria-label="Next categories"
+              className="flex items-center justify-center w-11 h-11 rounded-full bg-white text-neutral-900 hover:bg-[#2563EB] hover:text-white hover:border-[#38BDF8] hover:shadow-[0_0_20px_rgba(37,99,235,0.65)] shadow-[0_8px_24px_rgba(0,0,0,0.35)] border border-slate-200 cursor-pointer transition-all duration-200 absolute -right-2 sm:-right-4 top-1/2 -translate-y-1/2 z-20"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-5 h-5"
+              >
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+          </>
+        )}
+
+        <div className="overflow-hidden py-2">
+          <div
+            onTransitionEnd={handleTransitionEnd}
+            style={{
+              transform: `translateX(-${slideIndex * ITEM_STEP_PX}px)`,
+              transition: enableTransition
+                ? "transform 650ms cubic-bezier(0.22, 1, 0.36, 1)"
+                : "none",
+            }}
+            className="flex items-center gap-5 will-change-transform"
+          >
+            {loopCards.map((col, idx) => {
+              const active =
+                selectedCollection.toLowerCase() ===
+                col.filterValue.toLowerCase();
+              const imgSrc = col.imagePath
+                ? resolveMediaUrl(col.imagePath, "")
+                : "";
+
+              return (
+                <button
+                  type="button"
+                  key={`${col.label}-${idx}`}
+                  onClick={() =>
+                    onSelectCollection(active ? "All" : col.filterValue)
+                  }
+                  className="group shrink-0 w-[164px] flex flex-col items-center text-center cursor-pointer"
+                >
+                  <div
+                    className={`w-36 h-36 rounded-full bg-white border-2 flex items-center justify-center overflow-hidden shadow-sm transition-all duration-300 group-hover:scale-105 group-hover:border-[#38BDF8] group-hover:shadow-[0_0_20px_rgba(56,189,248,0.4)] ${
+                      active
+                        ? "scale-105 border-[#38BDF8] shadow-[0_0_22px_rgba(56,189,248,0.45)]"
+                        : "border-slate-600/80"
+                    }`}
+                  >
+                    {imgSrc ? (
+                      <img
+                        src={imgSrc}
+                        alt={col.label}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-5xl">{col.fallbackIcon}</span>
+                    )}
+                  </div>
+
+                  <span
+                    className={`mt-3 text-xs sm:text-[13px] font-extrabold tracking-tight line-clamp-1 transition-colors ${
+                      active
+                        ? "text-[#38BDF8]"
+                        : "text-slate-100 group-hover:text-[#38BDF8]"
+                    }`}
+                  >
+                    {col.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </section>
   );
