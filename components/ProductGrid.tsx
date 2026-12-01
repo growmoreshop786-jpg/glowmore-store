@@ -1,9 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
 import { Product } from "@/data/storeData";
-import { resolveMediaUrl } from "@/data/storeConfig";
+import {
+  fetchStoreDataFromSupabase,
+  getCachedStoreData,
+  normalizeFanZScreens,
+  resolveMediaUrl,
+  FanZScreenSlot,
+  FANZ_VIDEOS_STORAGE_KEY,
+} from "@/data/storeConfig";
 
 interface ProductGridProps {
   products: Product[];
@@ -13,16 +21,8 @@ interface ProductGridProps {
   wishlistIds: number[];
   onToggleWishlist: (id: number) => void;
   onAddToCart: (product: Product) => void;
+  fanzScreens?: FanZScreenSlot[];
 }
-
-interface FanZScreenSlot {
-  slotIndex: number;
-  videoUrl: string;
-  caption: string;
-  productId: number | null;
-}
-
-const FANZ_VIDEOS_STORAGE_KEY = "growmore_fanz_videos_v1";
 
 function isVideoUrl(url?: string | null): boolean {
   if (!url) return false;
@@ -72,14 +72,7 @@ function readFanZScreensFromStorage(): FanZScreenSlot[] {
   try {
     const raw = localStorage.getItem(FANZ_VIDEOS_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((item: Partial<FanZScreenSlot>, idx: number) => ({
-      slotIndex: typeof item?.slotIndex === "number" ? item.slotIndex : idx + 1,
-      videoUrl: typeof item?.videoUrl === "string" ? item.videoUrl.trim() : "",
-      caption: typeof item?.caption === "string" ? item.caption.trim() : "",
-      productId: typeof item?.productId === "number" ? item.productId : null,
-    }));
+    return normalizeFanZScreens(raw);
   } catch {
     return [];
   }
@@ -105,6 +98,7 @@ export default function ProductGrid({
   wishlistIds,
   onToggleWishlist,
   onAddToCart,
+  fanzScreens,
 }: ProductGridProps) {
   const [hoveredProductId, setHoveredProductId] = useState<number | null>(null);
   const [hoverSlideIdx, setHoverSlideIdx] = useState<number>(0);
@@ -112,21 +106,114 @@ export default function ProductGrid({
   const [brokenVideoIndices, setBrokenVideoIndices] = useState<
     Record<number, boolean>
   >({});
-  const [savedFanZSlots, setSavedFanZSlots] = useState<FanZScreenSlot[]>([]);
+
+  // Keep initial state identical between SSR and initial client hydration
+  const [savedFanZSlots, setSavedFanZSlots] = useState<FanZScreenSlot[]>(() =>
+    Array.isArray(fanzScreens) && fanzScreens.length > 0
+      ? normalizeFanZScreens(fanzScreens)
+      : []
+  );
+
+  const syncFanZFromSupabase = useCallback(async () => {
+    try {
+      const storeData = await fetchStoreDataFromSupabase();
+      if (
+        Array.isArray(storeData.fanzScreens) &&
+        storeData.fanzScreens.length > 0
+      ) {
+        const normalized = normalizeFanZScreens(storeData.fanzScreens);
+        setBrokenVideoIndices({});
+        setSavedFanZSlots(normalized);
+        return;
+      }
+
+      if (supabase) {
+        const { data: settingsRow } = await supabase
+          .from("store_settings")
+          .select("fanz_screens")
+          .eq("id", "main")
+          .maybeSingle();
+
+        const rawSlots = (settingsRow as { fanz_screens?: unknown } | null)
+          ?.fanz_screens;
+        if (rawSlots) {
+          const normalized = normalizeFanZScreens(rawSlots);
+          if (normalized.length > 0) {
+            setBrokenVideoIndices({});
+            setSavedFanZSlots(normalized);
+            try {
+              localStorage.setItem(
+                FANZ_VIDEOS_STORAGE_KEY,
+                JSON.stringify(normalized)
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+      }
+    } catch {
+      // keep existing state/storage fallback
+    }
+  }, []);
 
   useEffect(() => {
-    const syncSlots = () => {
+    if (Array.isArray(fanzScreens) && fanzScreens.length > 0) {
       setBrokenVideoIndices({});
-      setSavedFanZSlots(readFanZScreensFromStorage());
+      setSavedFanZSlots(normalizeFanZScreens(fanzScreens));
+    }
+  }, [fanzScreens]);
+
+  useEffect(() => {
+    const localSlots = readFanZScreensFromStorage();
+    if (localSlots.length > 0) {
+      setSavedFanZSlots(localSlots);
+    } else {
+      const cached = getCachedStoreData();
+      if (Array.isArray(cached?.fanzScreens) && cached.fanzScreens.length > 0) {
+        setSavedFanZSlots(normalizeFanZScreens(cached.fanzScreens));
+      }
+    }
+
+    void syncFanZFromSupabase();
+
+    const handleLocalUpdate = () => {
+      setBrokenVideoIndices({});
+      const latest = readFanZScreensFromStorage();
+      if (latest.length > 0) {
+        setSavedFanZSlots(latest);
+      }
+      void syncFanZFromSupabase();
     };
-    syncSlots();
-    window.addEventListener("growmore-fanz-updated", syncSlots);
-    window.addEventListener("storage", syncSlots);
+
+    window.addEventListener("growmore-fanz-updated", handleLocalUpdate);
+    window.addEventListener("storage", handleLocalUpdate);
+
+    if (!supabase) {
+      return () => {
+        window.removeEventListener("growmore-fanz-updated", handleLocalUpdate);
+        window.removeEventListener("storage", handleLocalUpdate);
+      };
+    }
+
+    const client = supabase;
+    const channel = client
+      .channel("glowmore-fanz-grid-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "store_settings" },
+        () => {
+          void syncFanZFromSupabase();
+        }
+      )
+      .subscribe();
+
     return () => {
-      window.removeEventListener("growmore-fanz-updated", syncSlots);
-      window.removeEventListener("storage", syncSlots);
+      window.removeEventListener("growmore-fanz-updated", handleLocalUpdate);
+      window.removeEventListener("storage", handleLocalUpdate);
+      client.removeChannel(channel);
     };
-  }, []);
+  }, [syncFanZFromSupabase]);
 
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -192,7 +279,7 @@ export default function ProductGrid({
       return {
         id: prod?.id ?? idx + 1,
         product: prod,
-        name: prod?.name ?? `GrowMore Gear #0${idx + 1}`,
+        name: prod?.name ?? `GlowMore Gear #0${idx + 1}`,
         salePrice: prod?.salePrice ?? 2499,
         originalPrice: prod?.originalPrice ?? 0,
         emoji: prod?.emoji ?? "🎧",
@@ -315,8 +402,8 @@ export default function ProductGrid({
         <div className="bg-[#1C243B] rounded-2xl border border-slate-700/80 p-10 text-center space-y-3">
           <p className="text-sm text-slate-200">
             {isFiltered
-              ? "Is category ya search ke mutabiq koi product nahi mila."
-              : "Abhi kisi product par Best Seller badge set nahi hai."}
+              ? "No products found for this collection or search filter."
+              : "No products are currently marked as Best Seller."}
           </p>
           <button
             type="button"
@@ -427,7 +514,6 @@ export default function ProductGrid({
                       {liked ? "♥" : "♡"}
                     </button>
 
-                    {/* Clickable Image + Headline + Divider + Price -> /products/[id] */}
                     <Link href={`/products/${p.id}`} className="block">
                       <div className="relative h-64 sm:h-72 rounded-xl bg-white flex items-center justify-center overflow-hidden mb-4 p-3">
                         {mediaSrc ? (
@@ -483,7 +569,6 @@ export default function ProductGrid({
                         )}
                       </div>
 
-                      {/* 2-Line Headline + Divider Line + Yellow Stars */}
                       <h3 className="font-bold text-sm sm:text-[15px] text-white group-hover:text-[#38BDF8] transition line-clamp-2 leading-snug min-h-[2.65rem]">
                         {headline}
                       </h3>
@@ -497,7 +582,6 @@ export default function ProductGrid({
                         </span>
                       </div>
 
-                      {/* Price in PKR */}
                       <div className="mt-2.5 flex items-baseline gap-2.5">
                         <span className="text-lg font-black text-white">
                           Rs. {p.salePrice.toLocaleString()}
@@ -511,7 +595,6 @@ export default function ProductGrid({
                     </Link>
                   </div>
 
-                  {/* Add to Cart Pill Button */}
                   <button
                     type="button"
                     onClick={() => onAddToCart(p)}
@@ -527,10 +610,10 @@ export default function ProductGrid({
         </div>
       )}
 
-      {/* Middle-Compact Introducing #GrowMoreFanZ Strip: Video if Set, Else Best Seller Products */}
+      {/* Introducing #GlowMoreFanZ Strip */}
       <div id="deals-section" className="max-w-6xl mx-auto pt-1 space-y-3.5">
         <h2 className="text-center text-lg sm:text-xl font-black text-white tracking-tight">
-          Introducing <span className="text-[#38BDF8]">#GrowMoreFanZ</span>
+          Introducing <span className="text-[#38BDF8]">#GlowMoreFanZ</span>
         </h2>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -597,7 +680,6 @@ export default function ProductGrid({
                   </div>
                 </Link>
 
-                {/* Compact Bottom Product Strip */}
                 <Link
                   href={`/products/${item.id}`}
                   className="px-2.5 py-2 flex items-center gap-2 bg-[#171F33] hover:bg-[#1E2942] transition"

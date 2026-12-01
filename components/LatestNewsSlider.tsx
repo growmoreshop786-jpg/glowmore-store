@@ -31,11 +31,11 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     readTime: "3 min read",
     image: "/news/powerbank-compare.jpg",
     summary:
-      "Rozana safar, office ya load-shedding ke liye kaunsa power bank behtar rehta hai? Capacity, weight aur charging cycles ka asaan mawazna.",
+      "Which power bank fits daily commuting, work, or power outages best? A clear comparison of capacity, weight, and charging cycles.",
     points: [
-      "20,000mAh: Lightweight aur pocket-friendly, aik smartphone ko 3 se 4 martaba full charge karta hai.",
-      "50,000mAh: Heavy users aur multi-device charging ke liye ideal — phones, earbuds aur tablets ko bar-bar charge karein.",
-      "Hamesha 22.5W ya PD Fast Charging support aur built-in overcharge protection wala model chunein.",
+      "20,000mAh: Lightweight and pocket-friendly, typically charging a smartphone 3 to 4 times.",
+      "50,000mAh: Ideal for heavy users and multi-device charging across phones, earbuds, and tablets.",
+      "Look for 22.5W or USB-C PD fast charging with built-in overcharge protection.",
     ],
     ctaHref: "/collections/power-banks",
     ctaLabel: "Explore Power Banks",
@@ -47,11 +47,11 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     readTime: "4 min read",
     image: "/news/powerbank-guide.jpg",
     summary:
-      "Fast charging power bank kharidte waqt Wattage (W), USB-C PD ports aur battery safety certifications ko samajhna bohot zaroori hai.",
+      "Understanding wattage (W), USB-C PD ports, and safety protections helps you pick a reliable fast-charging power bank.",
     points: [
-      "USB-C Power Delivery (PD) ports modern smartphones ko 30 minute mein 50% tak charge kar sakte hain.",
-      "Dual ya Triple output ports se aap aik hi waqt mein earbuds aur phone dono charge kar sakte hain.",
-      "Digital LED display exact battery percentage dikhata hai taake aap safar se pehle ready rahein.",
+      "USB-C Power Delivery (PD) ports can charge compatible phones up to around 50% in about 30 minutes.",
+      "Dual or triple output ports let you top up earbuds and a phone at the same time.",
+      "A clear battery percentage indicator helps you plan ahead before heading out.",
     ],
     ctaHref: "/collections/power-banks",
     ctaLabel: "Shop Fast Power Banks",
@@ -63,43 +63,43 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     readTime: "3 min read",
     image: "/news/earbuds-guide.jpg",
     summary:
-      "Apne wireless earbuds aur neckbands se crystal-clear bass, behtar call mic aur lambi battery timing hasil karne ke aasan tareeqe.",
+      "Simple habits to get clear sound, dependable call quality, and steady battery life from your wireless earbuds or neckband.",
     points: [
-      "Pehli martaba istemal se pehle charging case ko 100% full charge karein taake battery calibrate ho jaye.",
-      "Sahi size ke ear-tips lagane se passive noise isolation aur deep bass dono behtar ho jate hain.",
-      "Charging pins ko haftay mein aik baar dry soft cloth se saaf karein taake charging disconnect na ho.",
+      "Charge the case and buds fully before first use for consistent battery performance.",
+      "Choose properly fitted ear tips to improve seal, comfort, and bass response.",
+      "Wipe charging contacts gently with a dry soft cloth every week to prevent connection drops.",
     ],
     ctaHref: "/collections/earbuds-and-headphones",
     ctaLabel: "Browse Earbuds & Audio",
   },
   {
     id: "fast-charger-safety",
-    title: "GaN Fast Chargers vs Standard Chargers: Phone Battery Safe Kaise Rakhein?",
+    title: "GaN Fast Chargers vs Standard Chargers: How to Keep Battery Healthy",
     tag: "Charging Guide",
     readTime: "3 min read",
     image: "/news/charger-guide.jpg",
     summary:
-      "Original certified wall chargers aur braided cables aapke smartphone ki battery health ko overheating se bachate hain.",
+      "Certified wall chargers and well-rated cables help manage heat and protect your phone battery over time.",
     points: [
-      "Smart IC chip wale chargers phone full hone par current khud-ba-khud regulate kar dete hain.",
-      "High-wattage charging ke liye hamesha 3A ya 5A rated Type-C data cable ka istemal karein.",
-      "Charging ke dauran heavy gaming se guraiz karein taake device cool aur safe rahe.",
+      "Smart power-management chips regulate current safely as your phone nears full charge.",
+      "Pair high-wattage chargers with properly rated USB-C cables for steady speed.",
+      "Avoid heavy gaming while fast charging to keep temperatures lower.",
     ],
     ctaHref: "/collections/chargers-and-cables",
     ctaLabel: "View Chargers & Cables",
   },
   {
     id: "smartwatch-features",
-    title: "Top Smart Watch Features to Check Before Buying in Pakistan",
+    title: "Top Smart Watch Features to Check Before Buying",
     tag: "Wearables",
     readTime: "4 min read",
     image: "/news/smartwatch-guide.jpg",
     summary:
-      "AMOLED display, Bluetooth calling, water resistance aur multi-day battery life — ek mukammal smartwatch mein kya hona chahiye.",
+      "Display brightness, calling support, water resistance, and battery life are key factors when choosing a smartwatch.",
     points: [
-      "High-brightness HD/AMOLED screen tez dhoop mein bhi notifications aur watch faces saaf dikhati hai.",
-      "Built-in HD mic aur speaker se aap direct wrist se calls receive kar sakte hain.",
-      "IP67/IP68 rating paseenay aur halki barish se watch ko mehfooz rakhti hai.",
+      "A bright display keeps notifications and watch faces easy to read outdoors.",
+      "Built-in mic and speaker support quick wrist calls when your phone is out of reach.",
+      "Splash and sweat resistance adds everyday durability for workouts and commutes.",
     ],
     ctaHref: "/collections/smart-watches",
     ctaLabel: "Shop Smart Watches",
@@ -108,6 +108,7 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
 
 export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProps) {
   const sliderRef = useRef<HTMLDivElement | null>(null);
+  const loopSetRef = useRef<HTMLDivElement | null>(null);
   const [articles, setArticles] = useState<NewsArticleItem[]>(DEFAULT_ARTICLES);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [activeArticle, setActiveArticle] = useState<NewsArticleItem | null>(
@@ -138,7 +139,56 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
     };
   }, []);
 
-  // Agar custom/default image mojood na ho to store products ki real photos fallback ke taur par use hongi
+  const loopArticles = useMemo(() => {
+    if (articles.length <= 1) return articles;
+    return [...articles, ...articles];
+  }, [articles]);
+
+  // Continuous right-to-left loop scroll (never pauses on cursor hover or click)
+  useEffect(() => {
+    const el = sliderRef.current;
+    const setEl = loopSetRef.current;
+    if (!el || !setEl || articles.length <= 1) {
+      return;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion) return;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let currentScroll = el.scrollLeft;
+    const speedPxPerSecond = 42;
+
+    const tick = (now: number) => {
+      const container = sliderRef.current;
+      const singleSet = loopSetRef.current;
+      if (!container || !singleSet) return;
+
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      lastTime = now;
+
+      const setWidth = singleSet.scrollWidth + 20;
+      if (setWidth > 0) {
+        if (Math.abs(container.scrollLeft - currentScroll) > 3) {
+          currentScroll = container.scrollLeft % setWidth;
+        }
+        currentScroll += speedPxPerSecond * dt;
+        if (currentScroll >= setWidth) {
+          currentScroll -= setWidth;
+        }
+        container.scrollLeft = currentScroll;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [articles.length]);
+
   const fallbackProductImages = useMemo(() => {
     const urls: string[] = [];
     for (const p of products) {
@@ -154,12 +204,83 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
   }, [products, articles.length]);
 
   const scrollByAmount = (direction: "left" | "right") => {
-    if (!sliderRef.current) return;
+    const el = sliderRef.current;
+    if (!el) return;
     const distance = direction === "left" ? -340 : 340;
-    sliderRef.current.scrollBy({ left: distance, behavior: "smooth" });
+    el.scrollTo({
+      left: Math.max(0, el.scrollLeft + distance),
+      behavior: "smooth",
+    });
   };
 
   if (articles.length === 0) return null;
+
+  const renderCard = (
+    article: NewsArticleItem,
+    idx: number,
+    keyPrefix: string
+  ) => {
+    const baseIdx = idx % Math.max(1, articles.length);
+    const resolvedSrc = article.image
+      ? resolveMediaUrl(article.image, "")
+      : "";
+    const useFallback = !resolvedSrc || failedImages[article.id];
+    const displayImage = useFallback
+      ? fallbackProductImages[
+          baseIdx % Math.max(1, fallbackProductImages.length)
+        ] || "/banner.png"
+      : resolvedSrc;
+
+    return (
+      <article
+        key={`${keyPrefix}-${article.id}-${idx}`}
+        className="shrink-0 w-[275px] sm:w-[310px] lg:w-[325px] bg-[#1C243B] rounded-2xl border border-slate-700/80 hover:border-[#38BDF8] shadow-md hover:shadow-[0_12px_28px_rgba(37,99,235,0.22)] transition-all duration-300 overflow-hidden flex flex-col justify-between p-3.5"
+      >
+        <div className="space-y-3.5">
+          <button
+            type="button"
+            onClick={() => setActiveArticle(article)}
+            className="relative block w-full h-44 sm:h-48 rounded-xl bg-white overflow-hidden cursor-pointer group"
+          >
+            <img
+              src={displayImage}
+              alt={article.title}
+              onError={() =>
+                setFailedImages((prev) => ({
+                  ...prev,
+                  [article.id]: true,
+                }))
+              }
+              className={`w-full h-full transition-transform duration-500 group-hover:scale-105 ${
+                useFallback ? "object-contain p-3 bg-white" : "object-cover"
+              }`}
+            />
+            <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#131A2C]/90 text-[#38BDF8] text-[10px] font-extrabold uppercase tracking-wide border border-[#38BDF8]/30">
+              {article.tag}
+            </span>
+          </button>
+
+          <h3
+            onClick={() => setActiveArticle(article)}
+            className="text-sm sm:text-[15px] font-extrabold text-white hover:text-[#38BDF8] leading-snug line-clamp-2 min-h-[2.6rem] px-0.5 cursor-pointer transition"
+          >
+            {article.title}
+          </h3>
+        </div>
+
+        <div className="pt-3.5 px-0.5">
+          <button
+            type="button"
+            onClick={() => setActiveArticle(article)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-[#2563EB] text-white border border-slate-600/80 hover:border-[#38BDF8] text-xs font-bold cursor-pointer transition shadow-xs"
+          >
+            <span>Read more</span>
+            <span className="text-[11px]">↗</span>
+          </button>
+        </div>
+      </article>
+    );
+  };
 
   return (
     <section aria-label="Latest News" className="w-full pt-2 pb-4 space-y-6">
@@ -189,72 +310,19 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
         </div>
       </div>
 
-      {/* Horizontal Cards Row */}
+      {/* Continuous Right-to-Left Loop Track */}
       <div
         ref={sliderRef}
-        className="flex gap-5 overflow-x-auto scroll-smooth pb-3 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex gap-5 overflow-x-auto pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {articles.map((article, idx) => {
-          const resolvedSrc = article.image
-            ? resolveMediaUrl(article.image, "")
-            : "";
-          const useFallback = !resolvedSrc || failedImages[article.id];
-          const displayImage = useFallback
-            ? fallbackProductImages[
-                idx % Math.max(1, fallbackProductImages.length)
-              ] || "/banner.png"
-            : resolvedSrc;
-
-          return (
-            <article
-              key={article.id}
-              className="snap-start shrink-0 w-[275px] sm:w-[310px] lg:w-[325px] bg-[#1C243B] rounded-2xl border border-slate-700/80 hover:border-[#38BDF8] shadow-md hover:shadow-[0_12px_28px_rgba(37,99,235,0.22)] transition-all duration-300 overflow-hidden flex flex-col justify-between p-3.5"
-            >
-              <div className="space-y-3.5">
-                {/* Top Rounded Image */}
-                <button
-                  type="button"
-                  onClick={() => setActiveArticle(article)}
-                  className="relative block w-full h-44 sm:h-48 rounded-xl bg-white overflow-hidden cursor-pointer group"
-                >
-                  <img
-                    src={displayImage}
-                    alt={article.title}
-                    onError={() =>
-                      setFailedImages((prev) => ({
-                        ...prev,
-                        [article.id]: true,
-                      }))
-                    }
-                    className={`w-full h-full transition-transform duration-500 group-hover:scale-105 ${
-                      useFallback ? "object-contain p-3 bg-white" : "object-cover"
-                    }`}
-                  />
-                  <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#131A2C]/90 text-[#38BDF8] text-[10px] font-extrabold uppercase tracking-wide border border-[#38BDF8]/30">
-                    {article.tag}
-                  </span>
-                </button>
-
-                {/* 2-Line Title */}
-                <h3 className="text-sm sm:text-[15px] font-extrabold text-white leading-snug line-clamp-2 min-h-[2.6rem] px-0.5">
-                  {article.title}
-                </h3>
-              </div>
-
-              {/* Bottom Pill Button ("Read more ↗") */}
-              <div className="pt-3.5 px-0.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveArticle(article)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-[#2563EB] text-white border border-slate-600/80 hover:border-[#38BDF8] text-xs font-bold cursor-pointer transition shadow-xs"
-                >
-                  <span>Read more</span>
-                  <span className="text-[11px]">↗</span>
-                </button>
-              </div>
-            </article>
-          );
-        })}
+        <div ref={loopSetRef} className="flex gap-5 shrink-0">
+          {articles.map((article, idx) => renderCard(article, idx, "set-a"))}
+        </div>
+        {loopArticles.length > articles.length && (
+          <div className="flex gap-5 shrink-0" aria-hidden="true">
+            {articles.map((article, idx) => renderCard(article, idx, "set-b"))}
+          </div>
+        )}
       </div>
 
       {/* Article Reader Modal */}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/lib/supabase";
 import {
   COLLECTIONS,
@@ -15,15 +16,34 @@ import {
   saveCachedStoreData,
   uploadImageToR2,
   resolveMediaUrl,
+  normalizeFanZScreens,
+  FanZScreenSlot,
   OrderItem,
+  MID_BANNER_STORAGE_KEY,
+  FANZ_VIDEOS_STORAGE_KEY,
 } from "@/data/storeConfig";
+
+export type { FanZScreenSlot };
 
 const ADMIN_PASSCODE = "growmore2026";
 const COLLECTION_BANNERS_STORAGE_KEY = "growmore_collection_banners_v1";
 const SALE_CAMPAIGN_STORAGE_KEY = "growmore_sale_campaign_v1";
-const FANZ_VIDEOS_STORAGE_KEY = "growmore_fanz_videos_v1";
-const MID_BANNER_STORAGE_KEY = "growmore_mid_banner_v1";
 const LATEST_NEWS_STORAGE_KEY = "growmore_latest_news_v1";
+const NEWSLETTER_STORAGE_KEY = "glowmore_newsletter_subscribers_v1";
+export const APP_CONFIG_STORAGE_KEY = "glowmore_app_download_config_v1";
+
+export interface GlowMoreAppConfig {
+  downloadUrl: string;
+  version: string;
+  installNote: string;
+}
+
+const DEFAULT_APP_CONFIG: GlowMoreAppConfig = {
+  downloadUrl: "",
+  version: "v1.0.0",
+  installNote:
+    "Android phone ke camera se QR scan karein. Install karte waqt browser ko 'Allow from this source' permission dein.",
+};
 
 type AdminTab =
   | "products"
@@ -33,7 +53,10 @@ type AdminTab =
   | "fanz"
   | "sale"
   | "banner"
-  | "orders";
+  | "app"
+  | "orders"
+  | "subscribers"
+  | "messages";
 
 type CollectionWithBanner = CollectionItem & {
   bannerImage?: string;
@@ -55,6 +78,24 @@ interface AdminOrderRecord extends OrderItem {
   createdAt?: string;
 }
 
+interface SubscriberRecord {
+  id: string;
+  email: string;
+  source: string;
+  createdAt: string;
+}
+
+interface ContactMessageRecord {
+  id: number;
+  name: string;
+  email: string;
+  phone: string | null;
+  topic: string;
+  message: string;
+  is_read: boolean;
+  created_at: string;
+}
+
 interface SaleCampaignConfig {
   buttonLabel: string;
   pageTitle: string;
@@ -62,13 +103,6 @@ interface SaleCampaignConfig {
   bannerImage: string;
   selectedProductIds: number[];
   selectedCollectionSlugs: string[];
-}
-
-export interface FanZScreenSlot {
-  slotIndex: number;
-  videoUrl: string;
-  caption: string;
-  productId: number | null;
 }
 
 export interface AdminNewsArticle {
@@ -189,6 +223,26 @@ const QUICK_COLOR_PRESETS = [
   "Silver",
   "White",
 ];
+
+function buildFourFanZSlots(
+  rawSlots?: FanZScreenSlot[] | null
+): FanZScreenSlot[] {
+  const list = Array.isArray(rawSlots) ? rawSlots : [];
+  return DEFAULT_FANZ_SCREENS.map((def, idx) => {
+    const found =
+      list.find((item) => item && item.slotIndex === def.slotIndex) ||
+      list[idx];
+    return {
+      slotIndex: def.slotIndex,
+      videoUrl: typeof found?.videoUrl === "string" ? found.videoUrl : "",
+      caption:
+        typeof found?.caption === "string" && found.caption.trim()
+          ? found.caption
+          : def.caption,
+      productId: typeof found?.productId === "number" ? found.productId : null,
+    };
+  });
+}
 
 function slugify(text: string): string {
   return text
@@ -530,7 +584,7 @@ function playNewOrderChime() {
   }
 }
 
-export default function GrowMoreAdminPage() {
+export default function GlowMoreAdminPage() {
   const [unlocked, setUnlocked] = useState(false);
   const [passInput, setPassInput] = useState("");
   const [tab, setTab] = useState<AdminTab>("products");
@@ -550,6 +604,10 @@ export default function GrowMoreAdminPage() {
   const [orderFilterStatus, setOrderFilterStatus] = useState<
     "ALL" | OrderItem["status"]
   >("ALL");
+
+  // App Download & QR Code Config State
+  const [appConfig, setAppConfig] =
+    useState<GlowMoreAppConfig>(DEFAULT_APP_CONFIG);
 
   // Store state (supports single or multiple hero banners)
   const [bannerImage, setBannerImage] = useState("/banner.png");
@@ -581,6 +639,11 @@ export default function GrowMoreAdminPage() {
     useState<CollectionWithBanner[]>(COLLECTIONS);
   const [products, setProducts] = useState<ProductWithColors[]>(PRODUCTS);
   const [orders, setOrders] = useState<AdminOrderRecord[]>([]);
+  const [subscribers, setSubscribers] = useState<SubscriberRecord[]>([]);
+  const [contactMessages, setContactMessages] = useState<ContactMessageRecord[]>(
+    []
+  );
+  const [loadingMessages, setLoadingMessages] = useState(false);
 
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const initialOrdersLoadedRef = useRef<boolean>(false);
@@ -597,7 +660,7 @@ export default function GrowMoreAdminPage() {
   const [saleCampaign, setSaleCampaign] =
     useState<SaleCampaignConfig>(DEFAULT_SALE_CAMPAIGN);
 
-  // 4 #GrowMoreFanZ Screen Slots
+  // 4 #GlowMoreFanZ Screen Slots
   const [fanzScreens, setFanzScreens] =
     useState<FanZScreenSlot[]>(DEFAULT_FANZ_SCREENS);
 
@@ -652,6 +715,105 @@ export default function GrowMoreAdminPage() {
     setTimeout(() => setStatusMsg(""), 4500);
   }, []);
 
+  // App Download & QR Code Handlers
+  const loadAppConfig = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem(APP_CONFIG_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GlowMoreAppConfig>;
+        setAppConfig({
+          downloadUrl:
+            typeof parsed.downloadUrl === "string" ? parsed.downloadUrl : "",
+          version:
+            typeof parsed.version === "string" && parsed.version.trim()
+              ? parsed.version
+              : DEFAULT_APP_CONFIG.version,
+          installNote:
+            typeof parsed.installNote === "string" && parsed.installNote.trim()
+              ? parsed.installNote
+              : DEFAULT_APP_CONFIG.installNote,
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleApkFileUpload = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const url = await uploadImageToR2(file, "app-releases");
+      setAppConfig((prev) => ({ ...prev, downloadUrl: url }));
+      notify(
+        "APK file Cloudflare R2 par upload ho gayi! Link ban gaya hai — ab Save App Config dabayein."
+      );
+    } catch (e: unknown) {
+      notify(e instanceof Error ? e.message : "APK upload failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveAppConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: GlowMoreAppConfig = {
+      downloadUrl: appConfig.downloadUrl.trim(),
+      version: appConfig.version.trim() || "v1.0.0",
+      installNote:
+        appConfig.installNote.trim() || DEFAULT_APP_CONFIG.installNote,
+    };
+
+    if (!cleaned.downloadUrl) {
+      return notify("Pehle APK file upload karein ya download link dalein.");
+    }
+
+    setAppConfig(cleaned);
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(APP_CONFIG_STORAGE_KEY, JSON.stringify(cleaned));
+        window.dispatchEvent(new Event("growmore-app-config-updated"));
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    if (supabase) {
+      setBusy(true);
+
+      // 1. Save in store_settings (for Admin Panel)
+      const { error: storeErr } = await supabase.from("store_settings").upsert({
+        id: "main",
+        app_download_url: cleaned.downloadUrl,
+        app_version: cleaned.version,
+      });
+
+      // 2. Save in site_settings (for StoreFooter QR Code & Download App button)
+      const { error: siteErr } = await supabase.from("site_settings").upsert(
+        {
+          key: "app_download_url",
+          value: cleaned.downloadUrl,
+        },
+        { onConflict: "key" }
+      );
+
+      setBusy(false);
+      if (storeErr || siteErr) {
+        return notify(
+          `Local save ho gaya, lekin Supabase check karein: ${
+            (storeErr || siteErr)?.message
+          }`
+        );
+      }
+    }
+
+    notify(
+      `App download link (${cleaned.version}) aur QR code save ho gaye — ab website par live hain!`
+    );
+  };
+
   const announceIncomingOrder = useCallback(
     (incoming: AdminOrderRecord) => {
       playNewOrderChime();
@@ -664,6 +826,216 @@ export default function GrowMoreAdminPage() {
     },
     [notify]
   );
+
+  // Sync Contact Messages from Supabase
+  const syncContactMessagesLive = useCallback(async () => {
+    if (!supabase) return;
+    setLoadingMessages(true);
+    try {
+      const { data, error } = await supabase
+        .from("contact_messages")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        const mapped: ContactMessageRecord[] = (
+          data as Array<Record<string, unknown>>
+        ).map((row, idx) => ({
+          id: Number(row.id ?? idx + 1),
+          name:
+            typeof row.name === "string" && row.name.trim()
+              ? row.name.trim()
+              : "Visitor",
+          email: typeof row.email === "string" ? row.email.trim() : "",
+          phone:
+            typeof row.phone === "string" && row.phone.trim()
+              ? row.phone.trim()
+              : null,
+          topic:
+            typeof row.topic === "string" && row.topic.trim()
+              ? row.topic.trim()
+              : "General Inquiry",
+          message: typeof row.message === "string" ? row.message : "",
+          is_read: Boolean(row.is_read),
+          created_at:
+            typeof row.created_at === "string" ? row.created_at : "",
+        }));
+        setContactMessages(mapped);
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setLoadingMessages(false);
+    }
+  }, []);
+
+  const handleToggleMessageRead = async (msg: ContactMessageRecord) => {
+    if (!supabase) return;
+    const nextRead = !msg.is_read;
+    setContactMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, is_read: nextRead } : m))
+    );
+    const { error } = await supabase
+      .from("contact_messages")
+      .update({ is_read: nextRead })
+      .eq("id", msg.id);
+    if (error) {
+      notify(`Update error: ${error.message}`);
+      void syncContactMessagesLive();
+    } else {
+      notify(nextRead ? "Message marked as Read." : "Message marked as Unread.");
+    }
+  };
+
+  const handleDeleteContactMessage = async (msg: ContactMessageRecord) => {
+    if (!supabase) return;
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`Kya aap ${msg.name} ka message delete karna chahte hain?`)
+    ) {
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase
+      .from("contact_messages")
+      .delete()
+      .eq("id", msg.id);
+    setBusy(false);
+    if (error) {
+      return notify(`Delete error: ${error.message}`);
+    }
+    setContactMessages((prev) => prev.filter((m) => m.id !== msg.id));
+    notify("Message delete ho gaya.");
+  };
+
+  // Sync Newsletter Subscribers from Supabase + localStorage fallback
+  const syncSubscribersLive = useCallback(async () => {
+    let localEmails: string[] = [];
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(NEWSLETTER_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          localEmails = parsed
+            .filter((e): e is string => typeof e === "string" && !!e.trim())
+            .map((e) => e.trim().toLowerCase());
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    if (supabase) {
+      try {
+        const { data, error } = await supabase
+          .from("newsletter_subscribers")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (!error && Array.isArray(data)) {
+          const mapped: SubscriberRecord[] = (
+            data as Array<Record<string, unknown>>
+          )
+            .map((row) => ({
+              id: String(row.id ?? row.email ?? ""),
+              email:
+                typeof row.email === "string"
+                  ? row.email.trim().toLowerCase()
+                  : "",
+              source:
+                typeof row.source === "string" && row.source.trim()
+                  ? row.source.trim()
+                  : "footer_newsletter",
+              createdAt:
+                typeof row.created_at === "string" ? row.created_at : "",
+            }))
+            .filter((s) => Boolean(s.email));
+
+          const dbEmailSet = new Set(mapped.map((m) => m.email));
+          const merged: SubscriberRecord[] = [...mapped];
+          for (const le of localEmails) {
+            if (!dbEmailSet.has(le)) {
+              merged.push({
+                id: `local-${le}`,
+                email: le,
+                source: "local_browser",
+                createdAt: "",
+              });
+            }
+          }
+
+          setSubscribers(merged);
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem(
+                NEWSLETTER_STORAGE_KEY,
+                JSON.stringify(merged.map((m) => m.email))
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
+          return;
+        }
+      } catch {
+        // fallback to localEmails
+      }
+    }
+
+    setSubscribers(
+      localEmails.map((email) => ({
+        id: `local-${email}`,
+        email,
+        source: "footer_newsletter",
+        createdAt: "",
+      }))
+    );
+  }, []);
+
+  const handleDeleteSubscriber = async (sub: SubscriberRecord) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Kya aap "${sub.email}" ko subscribers list se remove karna chahte hain?`
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    if (supabase) {
+      await supabase
+        .from("newsletter_subscribers")
+        .delete()
+        .eq("email", sub.email);
+    }
+
+    const next = subscribers.filter((item) => item.email !== sub.email);
+    setSubscribers(next);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(
+          NEWSLETTER_STORAGE_KEY,
+          JSON.stringify(next.map((item) => item.email))
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setBusy(false);
+    notify(`"${sub.email}" subscribers list se remove ho gaya!`);
+  };
+
+  const handleCopyAllSubscribers = () => {
+    if (subscribers.length === 0) {
+      return notify("Abhi koi subscriber email maujood nahi hai.");
+    }
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    const allEmails = subscribers.map((s) => s.email).join(", ");
+    navigator.clipboard.writeText(allEmails).then(() => {
+      notify(`${subscribers.length} subscriber email(s) copy ho gaye!`);
+    });
+  };
 
   // Lightweight live orders-only sync (used by realtime & background polling)
   const syncOrdersLive = useCallback(
@@ -712,6 +1084,45 @@ export default function GrowMoreAdminPage() {
     [announceIncomingOrder]
   );
 
+  const getSerializedBannerValue = (
+    list: string[],
+    fallbackSingle: string
+  ): string => {
+    const cleaned = Array.from(
+      new Set(list.map((u) => u.trim()).filter(Boolean))
+    );
+    if (cleaned.length > 1) return JSON.stringify(cleaned);
+    return cleaned[0] || fallbackSingle.trim() || "/banner.png";
+  };
+
+  const syncStoreCache = (
+    nextCols: CollectionWithBanner[],
+    nextProds: ProductWithColors[],
+    nextBanner = {
+      bannerImage: getSerializedBannerValue(bannerImages, bannerImage),
+      bannerTitle,
+      bannerSubtitle,
+    },
+    nextMidBanner = midBannerImage,
+    nextFanZ = fanzScreens
+  ) => {
+    const existingCache = getCachedStoreData();
+    saveCachedStoreData({
+      banner: nextBanner,
+      midBannerImage:
+        nextMidBanner.trim() ||
+        existingCache?.midBannerImage ||
+        "/mid-banner.png",
+      fanzScreens:
+        Array.isArray(nextFanZ) && nextFanZ.length > 0
+          ? nextFanZ
+          : existingCache?.fanzScreens || [],
+      collections: nextCols,
+      products:
+        nextProds.length > 0 ? nextProds : existingCache?.products || PRODUCTS,
+    });
+  };
+
   // Mid Banner Handlers
   const loadMidBannerConfig = () => {
     if (typeof window === "undefined") return;
@@ -746,6 +1157,20 @@ export default function GrowMoreAdminPage() {
     const cleanUrl = midBannerImage.trim() || "/mid-banner.png";
     setMidBannerImage(cleanUrl);
 
+    if (supabase) {
+      setBusy(true);
+      const { error } = await supabase.from("store_settings").upsert({
+        id: "main",
+        mid_banner_image: cleanUrl,
+      });
+      setBusy(false);
+      if (error) {
+        notify(`Supabase save error: ${error.message}`);
+        return;
+      }
+    }
+
+    syncStoreCache(collections, products, undefined, cleanUrl, fanzScreens);
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem(MID_BANNER_STORAGE_KEY, cleanUrl);
@@ -755,22 +1180,9 @@ export default function GrowMoreAdminPage() {
       }
     }
 
-    if (supabase) {
-      setBusy(true);
-      const { error } = await supabase
-        .from("store_settings")
-        .update({ mid_banner_image: cleanUrl })
-        .eq("id", "main");
-      setBusy(false);
-      if (error) {
-        notify(
-          `Local save ho gaya (${cleanUrl}). Supabase column add karna ho to mid_banner_image text column rakhein.`
-        );
-        return;
-      }
-    }
-
-    notify("Mid Banner save ho gaya — ab Best Sellers ke upar live dikhega!");
+    notify(
+      "Mid Banner Supabase + LocalStorage mein save ho gaya — ab Best Sellers ke upar live dikhega!"
+    );
   };
 
   // Latest News Handlers
@@ -847,7 +1259,7 @@ export default function GrowMoreAdminPage() {
       image: newsImage.trim(),
       summary:
         newsSummary.trim() ||
-        "Grow More Audio & Accessories ki taraf se latest guide aur update.",
+        "GlowMore Audio & Accessories ki taraf se latest guide aur update.",
       points:
         parsedPoints.length > 0
           ? parsedPoints
@@ -1054,27 +1466,9 @@ export default function GrowMoreAdminPage() {
     try {
       const raw = localStorage.getItem(FANZ_VIDEOS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const normalized = DEFAULT_FANZ_SCREENS.map((def, idx) => {
-            const found =
-              parsed.find(
-                (item: Partial<FanZScreenSlot>) =>
-                  item && item.slotIndex === def.slotIndex
-              ) || parsed[idx];
-            return {
-              slotIndex: def.slotIndex,
-              videoUrl:
-                typeof found?.videoUrl === "string" ? found.videoUrl : "",
-              caption:
-                typeof found?.caption === "string" && found.caption.trim()
-                  ? found.caption
-                  : def.caption,
-              productId:
-                typeof found?.productId === "number" ? found.productId : null,
-            };
-          });
-          setFanzScreens(normalized);
+        const normalized = normalizeFanZScreens(raw);
+        if (normalized.length > 0) {
+          setFanzScreens(buildFourFanZSlots(normalized));
         }
       }
     } catch {
@@ -1084,6 +1478,11 @@ export default function GrowMoreAdminPage() {
 
   const handleFanZVideoUpload = async (slotIdx: number, file?: File) => {
     if (!file) return;
+    if (file.size > 4.2 * 1024 * 1024) {
+      notify(
+        "Warning: Video size 4 MB se zyada hai — Vercel par smooth upload ke liye 1080×1920 MP4 (< 4 MB) use karein."
+      );
+    }
     setBusy(true);
     try {
       const url = await uploadImageToR2(file, "fanz-videos");
@@ -1091,7 +1490,7 @@ export default function GrowMoreAdminPage() {
         prev.map((slot, i) => (i === slotIdx ? { ...slot, videoUrl: url } : slot))
       );
       notify(
-        `Screen #${slotIdx + 1} ki video R2 par upload ho gayi! Save FanZ Videos dabayein.`
+        `Screen #${slotIdx + 1} ki video R2 par upload ho gayi! Ab "Save FanZ Screens" dabayein.`
       );
     } catch (e: unknown) {
       notify(e instanceof Error ? e.message : "Video upload failed");
@@ -1100,7 +1499,7 @@ export default function GrowMoreAdminPage() {
     }
   };
 
-  const handleSaveFanZScreens = (e: React.FormEvent) => {
+  const handleSaveFanZScreens = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = fanzScreens.map((slot, idx) => ({
       slotIndex: idx + 1,
@@ -1108,11 +1507,26 @@ export default function GrowMoreAdminPage() {
       caption:
         slot.caption.trim() ||
         DEFAULT_FANZ_SCREENS[idx]?.caption ||
-        "GrowMore FanZ",
+        "GlowMore FanZ",
       productId: slot.productId ?? null,
     }));
 
     setFanzScreens(cleaned);
+
+    if (supabase) {
+      setBusy(true);
+      const { error } = await supabase.from("store_settings").upsert({
+        id: "main",
+        fanz_screens: cleaned,
+      });
+      setBusy(false);
+      if (error) {
+        notify(`Supabase save error: ${error.message}`);
+        return;
+      }
+    }
+
+    syncStoreCache(collections, products, undefined, midBannerImage, cleaned);
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem(FANZ_VIDEOS_STORAGE_KEY, JSON.stringify(cleaned));
@@ -1124,7 +1538,7 @@ export default function GrowMoreAdminPage() {
 
     const activeVideoCount = cleaned.filter((s) => Boolean(s.videoUrl)).length;
     notify(
-      `#GrowMoreFanZ 4 screens save ho gayin (${activeVideoCount}/4 videos active; baqi slots par Best Sellers show honge).`
+      `#GlowMoreFanZ 4 screens Supabase + Mobile/Laptop cache mein save ho gayin (${activeVideoCount}/4 videos active)!`
     );
   };
 
@@ -1197,40 +1611,14 @@ export default function GrowMoreAdminPage() {
     );
   };
 
-  const getSerializedBannerValue = (
-    list: string[],
-    fallbackSingle: string
-  ): string => {
-    const cleaned = Array.from(
-      new Set(list.map((u) => u.trim()).filter(Boolean))
-    );
-    if (cleaned.length > 1) return JSON.stringify(cleaned);
-    return cleaned[0] || fallbackSingle.trim() || "/banner.png";
-  };
-
-  const syncStoreCache = (
-    nextCols: CollectionWithBanner[],
-    nextProds: ProductWithColors[],
-    nextBanner = {
-      bannerImage: getSerializedBannerValue(bannerImages, bannerImage),
-      bannerTitle,
-      bannerSubtitle,
-    }
-  ) => {
-    const existingCache = getCachedStoreData();
-    saveCachedStoreData({
-      banner: nextBanner,
-      collections: nextCols,
-      products:
-        nextProds.length > 0 ? nextProds : existingCache?.products || PRODUCTS,
-    });
-  };
-
   const loadAll = useCallback(async () => {
+    loadAppConfig();
     loadSaleCampaignConfig();
     loadFanZScreensConfig();
     loadMidBannerConfig();
     loadNewsConfig();
+    void syncSubscribersLive();
+    void syncContactMessagesLive();
 
     const data = await fetchStoreDataFromSupabase();
     const parsedBanners = parseStoredMediaUrls(data.banner.bannerImage);
@@ -1240,22 +1628,13 @@ export default function GrowMoreAdminPage() {
     setBannerTitle(data.banner.bannerTitle);
     setBannerSubtitle(data.banner.bannerSubtitle);
 
-    if (supabase) {
-      try {
-        const { data: settingsRow } = await supabase
-          .from("store_settings")
-          .select("*")
-          .eq("id", "main")
-          .maybeSingle();
-        const remoteMid = (
-          settingsRow as { mid_banner_image?: string | null } | null
-        )?.mid_banner_image;
-        if (remoteMid && remoteMid.trim()) {
-          setMidBannerImage(remoteMid.trim());
-        }
-      } catch {
-        // ignore fallback
-      }
+    if (data.midBannerImage && data.midBannerImage.trim()) {
+      setMidBannerImage(data.midBannerImage.trim());
+    }
+
+    const hydratedFanZ = buildFourFanZSlots(data.fanzScreens);
+    if (data.fanzScreens && data.fanzScreens.length > 0) {
+      setFanzScreens(hydratedFanZ);
     }
 
     const localBanners = readSavedCollectionBanners();
@@ -1331,6 +1710,59 @@ export default function GrowMoreAdminPage() {
 
     if (supabase) {
       try {
+        let remoteUrl = "";
+        let remoteVer = "";
+
+        const { data: settingsRow } = await supabase
+          .from("store_settings")
+          .select("app_download_url, app_version")
+          .eq("id", "main")
+          .maybeSingle();
+
+        if (settingsRow) {
+          const sRow = settingsRow as Record<string, unknown>;
+          remoteUrl =
+            typeof sRow.app_download_url === "string"
+              ? sRow.app_download_url.trim()
+              : "";
+          remoteVer =
+            typeof sRow.app_version === "string" && sRow.app_version.trim()
+              ? sRow.app_version.trim()
+              : "";
+        }
+
+        if (!remoteUrl) {
+          const { data: siteSettingRow } = await supabase
+            .from("site_settings")
+            .select("value")
+            .eq("key", "app_download_url")
+            .maybeSingle();
+          if (siteSettingRow && typeof siteSettingRow.value === "string") {
+            remoteUrl = siteSettingRow.value.trim();
+          }
+        }
+
+        if (remoteUrl || remoteVer) {
+          setAppConfig((prev) => {
+            const mergedApp = {
+              ...prev,
+              downloadUrl: remoteUrl || prev.downloadUrl,
+              version: remoteVer || prev.version,
+            };
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem(
+                  APP_CONFIG_STORAGE_KEY,
+                  JSON.stringify(mergedApp)
+                );
+              } catch {
+                // ignore storage errors
+              }
+            }
+            return mergedApp;
+          });
+        }
+
         const { data: rawOrderRows } = await supabase
           .from("orders")
           .select("*")
@@ -1355,7 +1787,13 @@ export default function GrowMoreAdminPage() {
               second: "2-digit",
             })
           );
-          syncStoreCache(mergedCollections, mergedProducts, data.banner);
+          syncStoreCache(
+            mergedCollections,
+            mergedProducts,
+            data.banner,
+            data.midBannerImage,
+            hydratedFanZ
+          );
           return;
         }
       } catch {
@@ -1376,8 +1814,14 @@ export default function GrowMoreAdminPage() {
         second: "2-digit",
       })
     );
-    syncStoreCache(mergedCollections, mergedProducts, data.banner);
-  }, []);
+    syncStoreCache(
+      mergedCollections,
+      mergedProducts,
+      data.banner,
+      data.midBannerImage,
+      hydratedFanZ
+    );
+  }, [loadAppConfig, syncSubscribersLive, syncContactMessagesLive]);
 
   // Initial load + Supabase Realtime Subscription + Auto-Polling Fallback
   useEffect(() => {
@@ -1394,7 +1838,7 @@ export default function GrowMoreAdminPage() {
     const client = supabase;
 
     const channel = client
-      .channel("growmore-admin-realtime-feed")
+      .channel("glowmore-admin-realtime-feed")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders" },
@@ -1460,6 +1904,20 @@ export default function GrowMoreAdminPage() {
       )
       .on(
         "postgres_changes",
+        { event: "*", schema: "public", table: "contact_messages" },
+        () => {
+          void syncContactMessagesLive();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "newsletter_subscribers" },
+        () => {
+          void syncSubscribersLive();
+        }
+      )
+      .on(
+        "postgres_changes",
         { event: "*", schema: "public", table: "customer_profiles" },
         () => {
           syncOrdersLive(false);
@@ -1498,7 +1956,6 @@ export default function GrowMoreAdminPage() {
         }
       });
 
-    // Backup silent poll every 5s so orders still appear live even if Realtime publication is paused
     const intervalId = setInterval(() => {
       syncOrdersLive(true);
     }, 5000);
@@ -1506,6 +1963,8 @@ export default function GrowMoreAdminPage() {
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
         syncOrdersLive(true);
+        void syncSubscribersLive();
+        void syncContactMessagesLive();
       }
     };
     window.addEventListener("focus", handleVisibilityOrFocus);
@@ -1517,7 +1976,14 @@ export default function GrowMoreAdminPage() {
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       client.removeChannel(channel);
     };
-  }, [unlocked, loadAll, syncOrdersLive, announceIncomingOrder]);
+  }, [
+    unlocked,
+    loadAll,
+    syncOrdersLive,
+    syncSubscribersLive,
+    syncContactMessagesLive,
+    announceIncomingOrder,
+  ]);
 
   const handleSyncDefaultsToSupabase = async () => {
     if (!supabase) return notify("Supabase configured nahi hai.");
@@ -1532,6 +1998,8 @@ export default function GrowMoreAdminPage() {
         banner_image: serializedBanner,
         banner_title: bannerTitle,
         banner_subtitle: bannerSubtitle,
+        mid_banner_image: midBannerImage,
+        fanz_screens: fanzScreens,
       });
 
       const colRows = collections.map((c, idx) => ({
@@ -1560,11 +2028,17 @@ export default function GrowMoreAdminPage() {
       }));
       await supabase.from("products").upsert(prodRows);
 
-      syncStoreCache(collections, products, {
-        bannerImage: serializedBanner,
-        bannerTitle,
-        bannerSubtitle,
-      });
+      syncStoreCache(
+        collections,
+        products,
+        {
+          bannerImage: serializedBanner,
+          bannerTitle,
+          bannerSubtitle,
+        },
+        midBannerImage,
+        fanzScreens
+      );
       notify("Default data Supabase mein sync ho gaya!");
       await loadAll();
     } catch (e: unknown) {
@@ -1644,11 +2118,17 @@ export default function GrowMoreAdminPage() {
     setBusy(false);
     if (error) return notify(error.message);
     setBannerImage(bannerImages[0] || serializedBanner);
-    syncStoreCache(collections, products, {
-      bannerImage: serializedBanner,
-      bannerTitle,
-      bannerSubtitle,
-    });
+    syncStoreCache(
+      collections,
+      products,
+      {
+        bannerImage: serializedBanner,
+        bannerTitle,
+        bannerSubtitle,
+      },
+      midBannerImage,
+      fanzScreens
+    );
     notify("Hero Banner(s) Supabase mein save ho gaye!");
   };
 
@@ -2165,7 +2645,7 @@ export default function GrowMoreAdminPage() {
     const formattedSubtitle =
       specSteps.length > 0
         ? specSteps.join("\n")
-        : pSubtitle.trim() || "Official Grow More Product";
+        : pSubtitle.trim() || "Official GlowMore Product";
 
     const rawBadge = pBadge.trim();
     const finalBadge = pIsBestSeller
@@ -2258,7 +2738,6 @@ export default function GrowMoreAdminPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Single-item delete only: removes exact product by id without re-loading default/fallback catalog
   const handleDeleteProduct = async (target: ProductWithColors) => {
     if (!supabase) return notify("Supabase configured nahi hai.");
     if (
@@ -2378,7 +2857,7 @@ export default function GrowMoreAdminPage() {
         >
           <div>
             <span className="text-xs font-bold uppercase text-[#D97706]">
-              GrowMore Control Center
+              GlowMore Control Center
             </span>
             <h1 className="text-2xl font-black mt-1 text-[#3B0764]">
               Admin Login
@@ -2421,6 +2900,7 @@ export default function GrowMoreAdminPage() {
   const deliveredOrdersCount = orders.filter(
     (o) => o.status === "Delivered"
   ).length;
+  const unreadMessagesCount = contactMessages.filter((m) => !m.is_read).length;
 
   const filteredOrders =
     orderFilterStatus === "ALL"
@@ -2438,7 +2918,7 @@ export default function GrowMoreAdminPage() {
     {
       key: "products",
       label: "Products",
-      subtitle: "Catalog, prices & colors",
+      subtitle: "1000×1000 px pics, prices & colors",
       icon: "🎧",
       badge: String(products.length),
     },
@@ -2454,16 +2934,34 @@ export default function GrowMoreAdminPage() {
       hasAlert: unreadOrdersCount > 0,
     },
     {
+      key: "messages",
+      label: "Messages",
+      subtitle:
+        unreadMessagesCount > 0
+          ? `${unreadMessagesCount} unread inquiry`
+          : "Contact page inquiries",
+      icon: "💬",
+      badge: String(contactMessages.length),
+      hasAlert: unreadMessagesCount > 0,
+    },
+    {
+      key: "subscribers",
+      label: "Subscribers",
+      subtitle: "Footer newsletter emails",
+      icon: "✉️",
+      badge: String(subscribers.length),
+    },
+    {
       key: "collections",
       label: "Collections",
-      subtitle: "Categories & page banners",
+      subtitle: "1000×1000 circle & 1600×550 banner",
       icon: "🗂️",
       badge: String(collections.length),
     },
     {
       key: "banner",
       label: "Hero Banner",
-      subtitle: "Main top storefront slider",
+      subtitle: "1920 × 780 px top slider",
       icon: "🖼️",
       badge: String(bannerImages.length),
     },
@@ -2476,22 +2974,29 @@ export default function GrowMoreAdminPage() {
     {
       key: "sale",
       label: "Sale Campaign",
-      subtitle: saleCampaign.buttonLabel || "SUPER SALE",
+      subtitle: `${saleCampaign.buttonLabel || "SUPER SALE"} (1920×780 px)`,
       icon: "🔥",
     },
     {
       key: "fanz",
       label: "FanZ Videos",
-      subtitle: "4 showcase video screens",
+      subtitle: "4 screens • 1080×1920 (< 4 MB)",
       icon: "🎬",
       badge: `${activeFanZVideoCount}/4`,
     },
     {
       key: "news",
       label: "Latest News",
-      subtitle: "Guides & blog slider",
+      subtitle: "1200 × 675 px guides & blog",
       icon: "📰",
       badge: String(newsList.length),
+    },
+    {
+      key: "app",
+      label: "App & QR",
+      subtitle: "APK link & QR code for mobile scan",
+      icon: "📱",
+      badge: appConfig.downloadUrl.trim() ? "LIVE" : "SETUP",
     },
   ];
 
@@ -2523,7 +3028,7 @@ export default function GrowMoreAdminPage() {
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/10">
             <div>
               <span className="font-black text-2xl tracking-tight block leading-none">
-                Grow<span className="text-[#FCD34D]">More</span>
+                Glow<span className="text-[#FCD34D]">More</span>
               </span>
               <span className="text-[11px] text-purple-200/80 font-semibold mt-1 block">
                 Admin Control Panel
@@ -2635,7 +3140,7 @@ export default function GrowMoreAdminPage() {
             <div className="flex items-center gap-3">
               <div className="lg:hidden flex items-center gap-2 bg-[#3B0764] text-white px-3 py-1.5 rounded-xl">
                 <span className="font-black text-sm tracking-tight">
-                  Grow<span className="text-[#FCD34D]">More</span>
+                  Glow<span className="text-[#FCD34D]">More</span>
                 </span>
               </div>
               <div>
@@ -2660,7 +3165,11 @@ export default function GrowMoreAdminPage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => syncOrdersLive(false)}
+                onClick={() => {
+                  syncOrdersLive(false);
+                  void syncSubscribersLive();
+                  void syncContactMessagesLive();
+                }}
                 className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold px-3 py-2 rounded-xl cursor-pointer transition"
               >
                 ↻ Refresh
@@ -2736,6 +3245,385 @@ export default function GrowMoreAdminPage() {
         )}
 
         <main className="max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 flex-1">
+          {/* TAB: APP DOWNLOAD LINK & QR CODE */}
+          {tab === "app" && (
+            <form
+              onSubmit={handleSaveAppConfig}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+            >
+              <div className="lg:col-span-7 bg-white rounded-2xl border border-gray-200 p-6 space-y-5 shadow-2xs">
+                <div>
+                  <h2 className="text-lg font-black uppercase text-[#3B0764]">
+                    Mobile App APK Link &amp; QR Code Setup
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Play Store ke bina bhi aap `.apk` file Cloudflare R2 par
+                    upload kar ke link aur QR code bana sakte hain. Jo customer
+                    laptop par website khol kar mobile se QR scan karega, uske
+                    phone mein APK download shuru ho jayegi.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1.5">
+                    1. Upload `.apk` File to Cloudflare R2 (Auto Link Banega)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".apk,application/vnd.android.package-archive,*"
+                    disabled={busy}
+                    onChange={(e) => handleApkFileUpload(e.target.files?.[0])}
+                    className="text-xs file:mr-3 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:bg-[#3B0764] file:text-white file:font-bold cursor-pointer"
+                  />
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Flutter mein{" "}
+                    <code className="text-[#3B0764] font-bold">
+                      flutter build apk --release
+                    </code>{" "}
+                    se banne wali APK yahan select karein.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold mb-1">
+                      2. Direct APK Download URL
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="https://pub-xxxx.r2.dev/app-releases/glowmore.apk"
+                      value={appConfig.downloadUrl}
+                      onChange={(e) =>
+                        setAppConfig((prev) => ({
+                          ...prev,
+                          downloadUrl: e.target.value,
+                        }))
+                      }
+                      className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-[#3B0764]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1">
+                      App Version
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="v1.0.0"
+                      value={appConfig.version}
+                      onChange={(e) =>
+                        setAppConfig((prev) => ({
+                          ...prev,
+                          version: e.target.value,
+                        }))
+                      }
+                      className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-[#3B0764]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    3. Customer Install Instructions (Optional)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={appConfig.installNote}
+                    onChange={(e) =>
+                      setAppConfig((prev) => ({
+                        ...prev,
+                        installNote: e.target.value,
+                      }))
+                    }
+                    className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-[#3B0764]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="bg-[#3B0764] hover:bg-[#581C87] text-white font-bold px-6 py-3 rounded-xl text-sm cursor-pointer transition shadow-sm"
+                >
+                  {busy ? "Saving..." : "Save App Link & QR Code"}
+                </button>
+              </div>
+
+              {/* LIVE QR CODE PREVIEW CARD */}
+              <div className="lg:col-span-5 bg-gradient-to-br from-[#3B0764] via-[#581C87] to-[#231942] text-white rounded-2xl p-6 space-y-5 shadow-lg">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#FCD34D] text-[#3B0764]">
+                    Live QR Preview ({appConfig.version || "v1.0.0"})
+                  </span>
+                  <span className="text-xs text-purple-200 font-semibold">
+                    Scan with Phone
+                  </span>
+                </div>
+
+                <div className="bg-white rounded-2xl p-5 flex flex-col items-center justify-center gap-3 text-[#3B0764]">
+                  {appConfig.downloadUrl.trim() ? (
+                    <>
+                      <QRCodeSVG
+                        value={appConfig.downloadUrl.trim()}
+                        size={176}
+                        bgColor="#FFFFFF"
+                        fgColor="#3B0764"
+                        level="M"
+                      />
+                      <span className="text-[11px] font-bold text-gray-600 break-all text-center max-w-full">
+                        {appConfig.downloadUrl.trim()}
+                      </span>
+                    </>
+                  ) : (
+                    <div className="py-10 text-center space-y-1">
+                      <div className="text-3xl">📱</div>
+                      <p className="text-xs font-bold text-gray-600">
+                        APK link dalte hi yahan QR code ban jayega
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="font-extrabold text-[#FCD34D]">
+                    Kaise kaam karega?
+                  </div>
+                  <p className="text-purple-100/90 leading-relaxed">
+                    {appConfig.installNote || DEFAULT_APP_CONFIG.installNote}
+                  </p>
+                  {appConfig.downloadUrl.trim() && (
+                    <a
+                      href={appConfig.downloadUrl.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block mt-1 bg-[#D97706] hover:bg-[#B45309] text-white font-extrabold px-4 py-2 rounded-xl text-xs transition"
+                    >
+                      ⬇ Test APK Download Link
+                    </a>
+                  )}
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* TAB: CUSTOMER MESSAGES */}
+          {tab === "messages" && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-lg font-black uppercase text-[#3B0764]">
+                      Customer Messages ({contactMessages.length})
+                    </h2>
+                    {unreadMessagesCount > 0 && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#3B0764] text-white text-xs font-extrabold">
+                        {unreadMessagesCount} Unread
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Contact page se bheje gaye tamam messages yahan save aur show
+                    hote hain.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void syncContactMessagesLive()}
+                  className="bg-purple-50 hover:bg-purple-100 text-[#3B0764] border border-purple-200 text-xs font-bold px-3.5 py-2.5 rounded-xl cursor-pointer transition"
+                >
+                  ↻ Refresh Messages
+                </button>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-2xs space-y-3">
+                {loadingMessages ? (
+                  <p className="text-sm text-neutral-500 py-6 text-center">
+                    Loading messages...
+                  </p>
+                ) : contactMessages.length === 0 ? (
+                  <p className="text-sm text-neutral-500 py-6 text-center">
+                    Abhi tak koi contact message nahi aaya.
+                  </p>
+                ) : (
+                  contactMessages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`rounded-2xl border p-4 space-y-2.5 transition ${
+                        msg.is_read
+                          ? "bg-[#F9FAFB] border-gray-200"
+                          : "bg-purple-50/40 border-[#3B0764]/40"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-black text-sm text-[#3B0764]">
+                            {msg.name}
+                          </span>
+                          <span className="text-xs text-gray-600 font-medium">
+                            ({msg.email})
+                          </span>
+                          {msg.phone && (
+                            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                              📞 {msg.phone}
+                            </span>
+                          )}
+                          {!msg.is_read && (
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                              New
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg bg-purple-100 text-[#3B0764]">
+                            {msg.topic}
+                          </span>
+                          {msg.created_at && (
+                            <span className="text-[11px] text-gray-500 font-medium">
+                              {formatOrderDate(msg.created_at)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="text-xs sm:text-sm text-neutral-800 whitespace-pre-line bg-white border border-gray-200/80 rounded-xl p-3">
+                        {msg.message}
+                      </p>
+
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMessageRead(msg)}
+                          className="text-xs font-bold px-3 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#3B0764] cursor-pointer transition"
+                        >
+                          {msg.is_read ? "Mark Unread" : "Mark as Read"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleDeleteContactMessage(msg)}
+                          className="text-xs font-bold px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 cursor-pointer transition"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: NEWSLETTER SUBSCRIBERS */}
+          {tab === "subscribers" && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                <div>
+                  <h2 className="text-lg font-black uppercase text-[#3B0764]">
+                    Newsletter Subscribers ({subscribers.length})
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Footer mein Subscribe karne wale tamam customer emails yahan
+                    live save hote hain.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void syncSubscribersLive()}
+                    className="bg-purple-50 hover:bg-purple-100 text-[#3B0764] border border-purple-200 text-xs font-bold px-3.5 py-2.5 rounded-xl cursor-pointer transition"
+                  >
+                    ↻ Sync List
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyAllSubscribers}
+                    className="bg-[#3B0764] hover:bg-[#581C87] text-white text-xs font-extrabold px-4 py-2.5 rounded-xl cursor-pointer transition shadow-2xs"
+                  >
+                    📋 Copy All Emails
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+                {subscribers.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-neutral-500">
+                    Abhi tak kisi ne footer newsletter subscribe nahi kiya.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-gradient-to-r from-[#F3F4F6] to-purple-50/70 text-[#3B0764] uppercase text-xs border-b border-gray-200">
+                        <tr>
+                          <th className="p-4">#</th>
+                          <th className="p-4">Email Address</th>
+                          <th className="p-4">Source</th>
+                          <th className="p-4">Subscribed Date</th>
+                          <th className="p-4 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200">
+                        {subscribers.map((sub, idx) => (
+                          <tr
+                            key={`${sub.email}-${idx}`}
+                            className="hover:bg-purple-50/30 transition"
+                          >
+                            <td className="p-4 font-bold text-gray-500">
+                              {idx + 1}
+                            </td>
+                            <td className="p-4 font-extrabold text-[#3B0764]">
+                              ✉️ {sub.email}
+                            </td>
+                            <td className="p-4">
+                              <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-[#581C87] border border-purple-200">
+                                {sub.source}
+                              </span>
+                            </td>
+                            <td className="p-4 text-xs text-gray-600">
+                              {sub.createdAt
+                                ? formatOrderDate(sub.createdAt)
+                                : "Saved"}
+                            </td>
+                            <td className="p-4 text-right space-x-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    typeof navigator !== "undefined" &&
+                                    navigator.clipboard
+                                  ) {
+                                    navigator.clipboard
+                                      .writeText(sub.email)
+                                      .then(() =>
+                                        notify(`"${sub.email}" copy ho gaya!`)
+                                      );
+                                  }
+                                }}
+                                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#F3F4F6] hover:bg-gray-200 text-[#3B0764] cursor-pointer"
+                              >
+                                Copy
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleDeleteSubscriber(sub)}
+                                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* TAB 1: HERO BANNER */}
           {tab === "banner" && (
             <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-5 max-w-3xl shadow-2xs">
@@ -2750,14 +3638,14 @@ export default function GrowMoreAdminPage() {
 
               <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 text-xs text-[#3B0764] space-y-1">
                 <div className="font-extrabold">
-                  Recommended Hero Banner Size: 1920 × 780 px (ya 1600 × 650 px)
+                  📐 Required Hero Banner Size: 1920 × 780 px (ya 1600 × 650 px)
                 </div>
                 <p className="text-[11px] text-gray-700">
-                  Ratio <strong>2.45 : 1</strong> wide landscape rakhein,
+                  Aspect Ratio <strong>2.45 : 1</strong> wide landscape rakhein,
                   text/product center ke <strong>1200 × 450 px</strong> safe
-                  zone mein rakhein, aur file <strong>.jpg / .webp</strong>{" "}
-                  (500 KB se kam) upload karein taake mobile aur desktop dono par
-                  clean dikhe.
+                  zone mein rakhein taake mobile par side se text cut na ho.
+                  Image <strong>.jpg / .webp</strong> (&lt; 500 KB) ya Video{" "}
+                  <strong>.mp4</strong> (&lt; 4 MB) upload karein.
                 </p>
               </div>
 
@@ -2806,8 +3694,7 @@ export default function GrowMoreAdminPage() {
 
               <div>
                 <label className="block text-xs font-bold mb-1">
-                  Upload Hero Banner Media (1920 × 780 px recommended —
-                  Cloudflare R2)
+                  Upload Hero Banner Media — Size: 1920 × 780 px (Cloudflare R2)
                 </label>
                 <input
                   type="file"
@@ -2821,7 +3708,8 @@ export default function GrowMoreAdminPage() {
 
               <div>
                 <label className="block text-xs font-bold mb-1">
-                  Ya Banner Media URL Add Karein (1920 × 780 px / 1600 × 650 px)
+                  Ya Banner Media URL Add Karein (Size: 1920 × 780 px / 1600 ×
+                  650 px)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -2928,12 +3816,13 @@ export default function GrowMoreAdminPage() {
 
               <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 text-xs text-[#3B0764] space-y-1">
                 <div className="font-extrabold">
-                  Recommended Mid Banner Size: 1440 × 360 px (ya 1440 × 480 px)
+                  📐 Required Mid Banner Size: 1440 × 360 px (Ratio 4 : 1)
                 </div>
                 <p className="text-[11px] text-gray-700">
-                  Balanced height ke saath <strong>object-contain</strong> set
-                  hai taake logo aur products crop na hon;{" "}
-                  <strong>.webp / .jpg</strong> (&lt; 300 KB) use karein.
+                  Alternative size <strong>1440 × 480 px</strong> (3:1) bhi
+                  chalega. Image <strong>.webp / .jpg</strong> (&lt; 300 KB) ya
+                  Video <strong>.mp4</strong> (&lt; 4 MB) use karein taake logo
+                  aur products crop na hon.
                 </p>
               </div>
 
@@ -2963,8 +3852,8 @@ export default function GrowMoreAdminPage() {
 
               <div>
                 <label className="block text-xs font-bold mb-1">
-                  Upload Banner Photo / Video (1440 × 360 px recommended —
-                  Cloudflare R2)
+                  Upload Banner Photo / Video — Size: 1440 × 360 px (Cloudflare
+                  R2)
                 </label>
                 <input
                   type="file"
@@ -2977,7 +3866,8 @@ export default function GrowMoreAdminPage() {
 
               <div>
                 <label className="block text-xs font-bold mb-1">
-                  Ya Banner Image / Video URL Paste Karein (1440 × 360 px)
+                  Ya Banner Image / Video URL Paste Karein (Size: 1440 × 360
+                  px)
                 </label>
                 <input
                   type="text"
@@ -3013,10 +3903,13 @@ export default function GrowMoreAdminPage() {
                     Save hotay hi home row, navbar aur collection page par live
                     show hoga.
                   </p>
-                  <p className="text-[11px] font-semibold text-[#581C87] pt-0.5">
-                    Size Guide: Circle Pic = 1000 × 1000 px (1:1) • Page Banner
-                    = 1600 × 550 px (wide)
-                  </p>
+                  <div className="bg-purple-50 border border-purple-200 rounded-lg p-2 text-[11px] font-bold text-[#3B0764] mt-1">
+                    📐 Required Sizes:
+                    <br />• Circle Photo: <strong>1000 × 1000 px</strong> (1:1
+                    Square)
+                    <br />• Page Banner: <strong>1600 × 550 px</strong> (Wide
+                    Landscape)
+                  </div>
                 </div>
 
                 <div className="space-y-3.5">
@@ -3075,7 +3968,7 @@ export default function GrowMoreAdminPage() {
 
                   <div>
                     <label className="block text-xs font-bold text-gray-800 mb-1">
-                      Page Banner URL (1600 × 550 px recommended)
+                      Page Banner URL (1600 × 550 px)
                     </label>
                     <input
                       type="text"
@@ -3274,7 +4167,7 @@ export default function GrowMoreAdminPage() {
 
                             <div>
                               <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                Page Banner URL (1600 × 550 px recommended)
+                                Page Banner URL (1600 × 550 px)
                               </label>
                               <input
                                 type="text"
@@ -3356,7 +4249,7 @@ export default function GrowMoreAdminPage() {
 
                             <div>
                               <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                Collection Page Banner URL (1600 × 550 px)
+                                Collection Page Banner URL (Size: 1600 × 550 px)
                               </label>
                               <div className="flex gap-2">
                                 <input
@@ -3439,6 +4332,14 @@ export default function GrowMoreAdminPage() {
                   {editingNewsId ? "Edit Latest News" : "Add Latest News Card"}
                 </h2>
 
+                <div className="bg-purple-50 border border-purple-200 rounded-xl p-3 text-[11px] text-[#3B0764]">
+                  <span className="font-extrabold">
+                    📐 Required News Card Image Size:
+                  </span>{" "}
+                  <strong>1200 × 675 px</strong> (16:9 Landscape,{" "}
+                  <strong>.jpg / .webp</strong> &lt; 300 KB).
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold mb-1">
                     News / Guide Title
@@ -3480,7 +4381,7 @@ export default function GrowMoreAdminPage() {
 
                 <div>
                   <label className="block text-xs font-bold mb-1">
-                    News Photo URL (ya R2 Upload)
+                    News Photo URL — Size: 1200 × 675 px (ya R2 Upload)
                   </label>
                   <input
                     type="text"
@@ -3490,7 +4391,7 @@ export default function GrowMoreAdminPage() {
                     className="w-full border border-gray-300 rounded-xl px-3.5 py-2 text-xs"
                   />
                   <label className="inline-block mt-2 bg-purple-50 hover:bg-purple-100 text-[#3B0764] text-xs font-bold py-2 px-3.5 rounded-xl cursor-pointer transition">
-                    Upload News Photo
+                    Upload News Photo (1200 × 675 px)
                     <input
                       type="file"
                       accept="image/*"
@@ -3590,7 +4491,7 @@ export default function GrowMoreAdminPage() {
                           />
                         ) : (
                           <span className="text-xs text-gray-400 font-bold">
-                            Product Fallback Image
+                            Product Fallback Image (1200 × 675 px)
                           </span>
                         )}
                       </div>
@@ -3627,7 +4528,7 @@ export default function GrowMoreAdminPage() {
             </div>
           )}
 
-          {/* TAB 5: 4 #GrowMoreFanZ SCREENS */}
+          {/* TAB 5: 4 #GlowMoreFanZ SCREENS */}
           {tab === "fanz" && (
             <form
               onSubmit={handleSaveFanZScreens}
@@ -3636,11 +4537,12 @@ export default function GrowMoreAdminPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-black uppercase text-[#3B0764]">
-                    #GrowMoreFanZ — 4 Screens Video &amp; Best Seller Fallback
+                    #GlowMoreFanZ — 4 Screens Video &amp; Best Seller Fallback
                   </h2>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    In 4 screens mein aap video set kar sakte hain. Agar kisi
-                    screen ki video khali hogi, to wahan automatically Best
+                    In 4 screens mein aap video set kar sakte hain (Supabase mein
+                    save hokar mobile aur laptop dono par live show hogi). Agar
+                    kisi screen ki video khali hogi, to wahan automatically Best
                     Seller products show honge.
                   </p>
                 </div>
@@ -3648,6 +4550,20 @@ export default function GrowMoreAdminPage() {
                   {activeFanZVideoCount} / 4 Videos Set •{" "}
                   {bestSellerFallbackProducts.length} Best Sellers Ready
                 </span>
+              </div>
+
+              <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 text-xs text-[#3B0764] space-y-1">
+                <div className="font-extrabold">
+                  🎬 Required FanZ Video Size: 1080 × 1920 px (9:16 Vertical
+                  Reel) • Max File Size: 4 MB
+                </div>
+                <p className="text-[11px] text-gray-700">
+                  Format <strong>.mp4 (H.264)</strong> rakhein, duration{" "}
+                  <strong>6–12 seconds</strong>, aur file size{" "}
+                  <strong>3.5 MB – 4 MB se kam</strong> rakhein taake Vercel par
+                  upload fail na ho aur mobile/iPhone par bina rukay autoplay
+                  chale.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -3717,7 +4633,7 @@ export default function GrowMoreAdminPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                            Video URL (.mp4 / .webm)
+                            Video URL (1080×1920 MP4, &lt; 4 MB)
                           </label>
                           <div className="flex gap-1.5">
                             <input
@@ -3807,7 +4723,7 @@ export default function GrowMoreAdminPage() {
                       <label className="w-full bg-[#3B0764] hover:bg-[#581C87] text-white text-xs font-bold py-2.5 px-3 rounded-xl text-center cursor-pointer transition">
                         {busy
                           ? "Uploading..."
-                          : `Upload Video for Screen #${slot.slotIndex}`}
+                          : `Upload Video #${slot.slotIndex} (1080×1920, <4MB)`}
                         <input
                           type="file"
                           accept="video/*"
@@ -3861,14 +4777,14 @@ export default function GrowMoreAdminPage() {
 
               <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 text-xs text-[#3B0764] space-y-1">
                 <div className="font-extrabold">
-                  Recommended Campaign Banner Size: 1920 × 780 px (ya 1600 × 650
-                  px)
+                  📐 Required Campaign Banner Size: 1920 × 780 px (ya 1600 ×
+                  650 px)
                 </div>
                 <p className="text-[11px] text-gray-700">
                   Wide landscape (<strong>2.45 : 1</strong>) image rakhein, main
                   heading/offers center ke <strong>1200 × 450 px</strong> safe
                   zone mein rakhein, aur <strong>.jpg / .webp</strong> (&lt; 500
-                  KB) use karein.
+                  KB) ya <strong>.mp4</strong> (&lt; 4 MB) use karein.
                 </p>
               </div>
 
@@ -3931,7 +4847,7 @@ export default function GrowMoreAdminPage() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold mb-1">
-                    Campaign Banner URL (1920 × 780 px / 1600 × 650 px)
+                    Campaign Banner URL — Size: 1920 × 780 px / 1600 × 650 px
                   </label>
                   <input
                     type="text"
@@ -4253,7 +5169,7 @@ export default function GrowMoreAdminPage() {
                 <div className="space-y-3 bg-[#F9FAFB] border border-gray-200 rounded-2xl p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <label className="block text-xs font-extrabold text-[#3B0764]">
-                      Available Colors &amp; Color Photos
+                      Available Colors &amp; Color Photos (1000 × 1000 px)
                     </label>
                     <span className="text-[11px] font-bold text-gray-500">
                       {pColors.length}{" "}
@@ -4263,8 +5179,8 @@ export default function GrowMoreAdminPage() {
 
                   <p className="text-[11px] text-gray-500 leading-snug">
                     Sirf wahi colors add karein jo is product mein available
-                    hain. Website par sirf yehi colors dikhenge aur har color ki
-                    apni pic switch hogi.
+                    hain. Har color ke liye <strong>1000 × 1000 px</strong>{" "}
+                    (white bg) photo assign karein.
                   </p>
 
                   <div className="flex flex-wrap gap-1.5">
@@ -4446,8 +5362,8 @@ export default function GrowMoreAdminPage() {
 
                 <div>
                   <label className="block text-xs font-bold mb-1">
-                    Product Photos &amp; Videos (1000 × 1000 px white bg
-                    recommended)
+                    📐 Product Media — Photo: 1000 × 1000 px (White Bg) • Video:
+                    1000×1000 / 1080×1920 MP4 (&lt; 4 MB)
                   </label>
                   <input
                     type="file"
@@ -4461,7 +5377,7 @@ export default function GrowMoreAdminPage() {
                   <div className="flex gap-2 mt-2.5">
                     <input
                       type="text"
-                      placeholder="Ya photo/video URL add karein..."
+                      placeholder="Ya photo/video URL add karein (1000 × 1000 px)..."
                       value={pMediaUrlInput}
                       onChange={(e) => setPMediaUrlInput(e.target.value)}
                       className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-xs"

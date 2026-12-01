@@ -14,6 +14,10 @@ import {
   fetchStoreDataFromSupabase,
   getCachedStoreData,
   resolveMediaUrl,
+  normalizeFanZScreens,
+  FanZScreenSlot,
+  MID_BANNER_STORAGE_KEY,
+  FANZ_VIDEOS_STORAGE_KEY,
 } from "@/data/storeConfig";
 import Navbar from "@/components/Navbar";
 import HeroBanner from "@/components/HeroBanner";
@@ -26,7 +30,6 @@ import CartAndCheckout, {
   CartItem,
 } from "@/components/CartAndCheckout";
 
-const MID_BANNER_STORAGE_KEY = "growmore_mid_banner_v1";
 const GUEST_WISHLIST_KEY = "glowmore_wishlist_guest";
 
 function getScopedWishlistKey(userId?: string | null): string {
@@ -58,6 +61,7 @@ export default function GlowMoreHomePage() {
 
   const [midBannerImage, setMidBannerImage] = useState<string>("/mid-banner.png");
   const [midBannerFailed, setMidBannerFailed] = useState<boolean>(false);
+  const [fanzScreens, setFanzScreens] = useState<FanZScreenSlot[]>([]);
 
   const [collections, setCollections] = useState<CollectionItem[]>(COLLECTIONS);
   const [products, setProducts] = useState<Product[]>(PRODUCTS);
@@ -135,7 +139,86 @@ export default function GlowMoreHomePage() {
     []
   );
 
+  const syncStorefrontFromSupabase = useCallback(async () => {
+    try {
+      const remote = await fetchStoreDataFromSupabase();
+      if (!remote) return;
+
+      if (remote.banner?.bannerImage) {
+        setBannerImage(remote.banner.bannerImage);
+      }
+      if (remote.banner?.bannerTitle) {
+        setBannerTitle(remote.banner.bannerTitle);
+      }
+      if (remote.banner?.bannerSubtitle) {
+        setBannerSubtitle(remote.banner.bannerSubtitle);
+      }
+      if (Array.isArray(remote.collections) && remote.collections.length > 0) {
+        setCollections(remote.collections);
+      }
+      if (Array.isArray(remote.products) && remote.products.length > 0) {
+        setProducts(remote.products);
+      }
+      if (Array.isArray(remote.fanzScreens) && remote.fanzScreens.length > 0) {
+        setFanzScreens(remote.fanzScreens);
+      }
+
+      if (remote.midBannerImage && remote.midBannerImage.trim()) {
+        setMidBannerImage(
+          resolveMediaUrl(remote.midBannerImage.trim(), "/mid-banner.png")
+        );
+        setMidBannerFailed(false);
+      } else if (supabase) {
+        const { data: settingsRow } = await supabase
+          .from("store_settings")
+          .select("mid_banner_image, fanz_screens")
+          .eq("id", "main")
+          .maybeSingle();
+
+        const typedRow = settingsRow as {
+          mid_banner_image?: string | null;
+          fanz_screens?: unknown;
+        } | null;
+
+        if (typedRow?.mid_banner_image && typedRow.mid_banner_image.trim()) {
+          const resolvedMid = resolveMediaUrl(
+            typedRow.mid_banner_image.trim(),
+            "/mid-banner.png"
+          );
+          setMidBannerImage(resolvedMid);
+          setMidBannerFailed(false);
+          try {
+            localStorage.setItem(
+              MID_BANNER_STORAGE_KEY,
+              typedRow.mid_banner_image.trim()
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+
+        if (typedRow?.fanz_screens) {
+          const normalizedFanZ = normalizeFanZScreens(typedRow.fanz_screens);
+          if (normalizedFanZ.length > 0) {
+            setFanzScreens(normalizedFanZ);
+            try {
+              localStorage.setItem(
+                FANZ_VIDEOS_STORAGE_KEY,
+                JSON.stringify(normalizedFanZ)
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("Supabase store data sync fallback:", err);
+    }
+  }, []);
+
   useEffect(() => {
+    // 1. Fast paint from localStorage cache if available
     const cached = getCachedStoreData();
     if (cached) {
       if (cached.banner?.bannerImage) setBannerImage(cached.banner.bannerImage);
@@ -149,6 +232,14 @@ export default function GlowMoreHomePage() {
       if (Array.isArray(cached.products) && cached.products.length > 0) {
         setProducts(cached.products);
       }
+      if (cached.midBannerImage && cached.midBannerImage.trim()) {
+        setMidBannerImage(
+          resolveMediaUrl(cached.midBannerImage.trim(), "/mid-banner.png")
+        );
+      }
+      if (Array.isArray(cached.fanzScreens) && cached.fanzScreens.length > 0) {
+        setFanzScreens(cached.fanzScreens);
+      }
     }
 
     try {
@@ -157,57 +248,107 @@ export default function GlowMoreHomePage() {
         setMidBannerImage(resolveMediaUrl(savedMid.trim(), "/mid-banner.png"));
         setMidBannerFailed(false);
       }
+      const savedFanZ = localStorage.getItem(FANZ_VIDEOS_STORAGE_KEY);
+      if (savedFanZ) {
+        const parsedFanZ = normalizeFanZScreens(savedFanZ);
+        if (parsedFanZ.length > 0) {
+          setFanzScreens(parsedFanZ);
+        }
+      }
     } catch {
       // ignore storage errors
     }
 
-    let active = true;
-    (async () => {
+    // 2. Always fetch authoritative data from Supabase & update localStorage
+    void syncStorefrontFromSupabase();
+
+    // 3. Listen for same-tab & cross-tab updates
+    const handleMidBannerLocalUpdate = () => {
       try {
-        const remote = await fetchStoreDataFromSupabase();
-        if (!active || !remote) return;
-        if (remote.banner?.bannerImage) {
-          setBannerImage(remote.banner.bannerImage);
+        const latestMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
+        if (latestMid && latestMid.trim()) {
+          setMidBannerImage(
+            resolveMediaUrl(latestMid.trim(), "/mid-banner.png")
+          );
+          setMidBannerFailed(false);
         }
-        if (remote.banner?.bannerTitle) {
-          setBannerTitle(remote.banner.bannerTitle);
-        }
-        if (remote.banner?.bannerSubtitle) {
-          setBannerSubtitle(remote.banner.bannerSubtitle);
-        }
-        if (Array.isArray(remote.collections) && remote.collections.length > 0) {
-          setCollections(remote.collections);
-        }
-        if (Array.isArray(remote.products) && remote.products.length > 0) {
-          setProducts(remote.products);
-        }
-
-        if (supabase) {
-          const { data: settingsRow } = await supabase
-            .from("store_settings")
-            .select("*")
-            .eq("id", "main")
-            .maybeSingle();
-
-          const remoteMid = (
-            settingsRow as { mid_banner_image?: string | null } | null
-          )?.mid_banner_image;
-
-          if (active && remoteMid && remoteMid.trim()) {
-            setMidBannerImage(
-              resolveMediaUrl(remoteMid.trim(), "/mid-banner.png")
-            );
-            setMidBannerFailed(false);
-          }
-        }
-      } catch (err) {
-        console.warn("Supabase store data sync fallback:", err);
+      } catch {
+        // ignore
       }
-    })();
-    return () => {
-      active = false;
     };
-  }, []);
+
+    const handleFanZLocalUpdate = () => {
+      try {
+        const latestFanZ = localStorage.getItem(FANZ_VIDEOS_STORAGE_KEY);
+        if (latestFanZ) {
+          setFanzScreens(normalizeFanZScreens(latestFanZ));
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener(
+      "growmore-mid-banner-updated",
+      handleMidBannerLocalUpdate
+    );
+    window.addEventListener("growmore-fanz-updated", handleFanZLocalUpdate);
+    window.addEventListener("storage", () => {
+      handleMidBannerLocalUpdate();
+      handleFanZLocalUpdate();
+    });
+
+    if (!supabase) {
+      return () => {
+        window.removeEventListener(
+          "growmore-mid-banner-updated",
+          handleMidBannerLocalUpdate
+        );
+        window.removeEventListener(
+          "growmore-fanz-updated",
+          handleFanZLocalUpdate
+        );
+      };
+    }
+
+    const client = supabase;
+    const channel = client
+      .channel("glowmore-home-live-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "store_settings" },
+        () => {
+          void syncStorefrontFromSupabase();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products" },
+        () => {
+          void syncStorefrontFromSupabase();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "collections" },
+        () => {
+          void syncStorefrontFromSupabase();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.removeEventListener(
+        "growmore-mid-banner-updated",
+        handleMidBannerLocalUpdate
+      );
+      window.removeEventListener(
+        "growmore-fanz-updated",
+        handleFanZLocalUpdate
+      );
+      client.removeChannel(channel);
+    };
+  }, [syncStorefrontFromSupabase]);
 
   useEffect(() => {
     if (!supabase) {
@@ -438,6 +579,7 @@ export default function GlowMoreHomePage() {
           wishlistIds={wishlistIds}
           onToggleWishlist={toggleWishlist}
           onAddToCart={addToCart}
+          fanzScreens={fanzScreens}
         />
 
         <LatestNewsSlider products={products} />

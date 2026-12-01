@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { createClient } from "@supabase/supabase-js";
 import { COLLECTIONS, PRODUCTS, CollectionItem, Product } from "@/data/storeData";
 import { fetchStoreDataFromSupabase, getCachedStoreData } from "@/data/storeConfig";
 import Navbar from "@/components/Navbar";
@@ -9,6 +10,11 @@ import StoreFooter from "@/components/StoreFooter";
 import CartAndCheckout, { CartItem } from "@/components/CartAndCheckout";
 
 const WHATSAPP_NUMBER = "923129205098";
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
 
 export default function ContactPage() {
   const [collections, setCollections] = useState<CollectionItem[]>(COLLECTIONS);
@@ -23,6 +29,8 @@ export default function ContactPage() {
   const [phone, setPhone] = useState("");
   const [topic, setTopic] = useState("Order Inquiry");
   const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
@@ -72,14 +80,37 @@ export default function ContactPage() {
 
   const totalItems = cart.reduce((sum, i) => sum + i.qty, 0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim() || !message.trim()) return;
-    setSubmitted(true);
+
+    setSubmitting(true);
+    setSubmitError("");
+
+    try {
+      const { error } = await supabase.from("contact_messages").insert([
+        {
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim() || null,
+          topic,
+          message: message.trim(),
+        },
+      ]);
+
+      if (error) throw error;
+      setSubmitted(true);
+    } catch {
+      setSubmitError(
+        "Unable to send your message right now. Please try again or contact us on WhatsApp."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const whatsappHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
-    "Assalam-o-Alaikum Grow More Audio & Accessories! Mujhe madad chahiye."
+    "Hello Glowmore Audio & Accessories! I need assistance with my inquiry."
   )}`;
 
   return (
@@ -114,7 +145,7 @@ export default function ContactPage() {
               Home
             </Link>
             <span className="text-slate-500">&rsaquo;</span>
-            <span className="text-white font-medium">Contact us</span>
+            <span className="text-white font-medium">Contact Us</span>
           </div>
         </section>
 
@@ -129,7 +160,7 @@ export default function ContactPage() {
             <div className="space-y-1.5">
               <h3 className="text-sm font-bold text-[#38BDF8]">Location</h3>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Islamabad
+                Islamabad, Pakistan
               </p>
             </div>
 
@@ -143,7 +174,7 @@ export default function ContactPage() {
             <div className="space-y-1.5">
               <h3 className="text-sm font-bold text-[#38BDF8]">Email</h3>
               <p className="text-xs sm:text-sm text-slate-300">
-                growmore.shop786@gmail.com
+                glowmoreofficial@gmail.com
               </p>
             </div>
 
@@ -218,18 +249,18 @@ export default function ContactPage() {
                 Get in Touch
               </h2>
               <p className="text-xs sm:text-sm text-slate-300">
-                If you&apos;ve got great products your making or looking to work
-                with us then drop us a line.
+                If you&apos;ve got great products you&apos;re making or are
+                looking to work with us, drop us a line.
               </p>
             </div>
 
             {submitted ? (
               <div className="bg-[#1C243B] border border-emerald-500/40 rounded-2xl p-6 space-y-3">
                 <p className="text-sm font-bold text-emerald-300">
-                  Shukriya {name}! Aapka message ({topic}) receive ho gaya hai.
+                  Thank you, {name}! Your message ({topic}) has been received.
                 </p>
                 <p className="text-xs text-slate-300">
-                  Hum ({email}) par jald rabta karenge.
+                  We will get back to you shortly at {email}.
                 </p>
                 <button
                   type="button"
@@ -299,11 +330,16 @@ export default function ContactPage() {
                   className="w-full bg-[#1C243B] border border-slate-700/80 focus:border-[#38BDF8] rounded-xl px-4 py-3 text-sm text-white placeholder:text-slate-400 focus:outline-none transition"
                 />
 
+                {submitError && (
+                  <p className="text-xs text-rose-400">{submitError}</p>
+                )}
+
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-bold cursor-pointer transition shadow-[0_6px_20px_rgba(37,99,235,0.38)]"
+                  disabled={submitting}
+                  className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-xs sm:text-sm font-bold cursor-pointer transition shadow-[0_6px_20px_rgba(37,99,235,0.38)]"
                 >
-                  Send Message
+                  {submitting ? "Sending..." : "Send Message"}
                 </button>
               </form>
             )}
@@ -317,8 +353,8 @@ export default function ContactPage() {
               Nationwide COD &amp; Dispatch
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Poore Pakistan mein fast delivery aur Cash on Delivery ki sahulat
-              maujood hai.
+              Fast delivery and Cash on Delivery (COD) service available across
+              Pakistan.
             </p>
           </div>
           <div className="bg-[#1C243B] border border-slate-700/80 rounded-2xl p-5 space-y-1">
@@ -326,8 +362,8 @@ export default function ContactPage() {
               100% Authentic Audio Gear
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Har product quality-checked aur official brand warranty ke saath
-              deliver kiya jata hai.
+              Every product is quality-checked and delivered with an official
+              brand warranty.
             </p>
           </div>
           <div className="bg-[#1C243B] border border-slate-700/80 rounded-2xl p-5 space-y-1">
@@ -335,8 +371,8 @@ export default function ContactPage() {
               Fast Customer Response
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Order tracking, size/color guidance, aur claims ke liye direct
-              WhatsApp ya email support.
+              Direct WhatsApp and email support for order tracking, product
+              guidance, and warranty claims.
             </p>
           </div>
         </section>

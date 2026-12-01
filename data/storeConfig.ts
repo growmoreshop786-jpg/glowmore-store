@@ -8,10 +8,19 @@ export type StoreProduct = Product & {
   colorImages?: Record<string, string>;
 };
 
+export interface FanZScreenSlot {
+  slotIndex: number;
+  videoUrl: string;
+  caption: string;
+  productId: number | null;
+}
+
 export const R2_PUBLIC_BASE_URL =
   "https://pub-d70940bb93eb4727953b2e2c02263b46.r2.dev";
 
 export const STORE_CACHE_STORAGE_KEY = "growmore_store_cache_v1";
+export const MID_BANNER_STORAGE_KEY = "growmore_mid_banner_v1";
+export const FANZ_VIDEOS_STORAGE_KEY = "growmore_fanz_videos_v1";
 
 function safeJsonParse(raw: string): unknown {
   try {
@@ -86,6 +95,35 @@ function serializeNormalizedMediaList(
     return JSON.stringify(normalizedList);
   }
   return normalizedList[0] || fallback;
+}
+
+export function normalizeFanZScreens(raw: unknown): FanZScreenSlot[] {
+  let candidate: unknown = raw;
+  if (typeof candidate === "string") {
+    const trimmed = candidate.trim();
+    if (!trimmed) return [];
+    candidate = safeJsonParse(trimmed);
+  }
+
+  if (!Array.isArray(candidate)) return [];
+
+  return candidate.slice(0, 4).map((item, idx) => {
+    const obj =
+      item && typeof item === "object"
+        ? (item as Partial<FanZScreenSlot>)
+        : {};
+    const rawVideo =
+      typeof obj.videoUrl === "string" ? obj.videoUrl.trim() : "";
+    return {
+      slotIndex: typeof obj.slotIndex === "number" ? obj.slotIndex : idx + 1,
+      videoUrl: rawVideo ? normalizeSingleMediaUrl(rawVideo) : "",
+      caption: typeof obj.caption === "string" ? obj.caption.trim() : "",
+      productId:
+        typeof obj.productId === "number" && !Number.isNaN(obj.productId)
+          ? obj.productId
+          : null,
+    };
+  });
 }
 
 function parseRowColors(rawColors: unknown): string[] {
@@ -172,10 +210,17 @@ export interface StoreBannerConfig {
 
 export interface StoreData {
   banner: StoreBannerConfig;
+  midBannerImage: string;
+  fanzScreens: FanZScreenSlot[];
   collections: CollectionItem[];
   products: StoreProduct[];
   orders: OrderItem[];
 }
+
+export type CachedStoreSnapshot = Pick<
+  StoreData,
+  "banner" | "midBannerImage" | "fanzScreens" | "collections" | "products"
+>;
 
 export const DEFAULT_STORE_DATA: StoreData = {
   banner: {
@@ -183,33 +228,41 @@ export const DEFAULT_STORE_DATA: StoreData = {
     bannerTitle: "GROW MORE AUDIO & ACCESSORIES",
     bannerSubtitle: "Crystal Clear Sound • Fast Charging • Official Warranty",
   },
+  midBannerImage: "/mid-banner.png",
+  fanzScreens: [],
   collections: COLLECTIONS,
   products: PRODUCTS,
   orders: [],
 };
 
-export function saveCachedStoreData(
-  data: Pick<StoreData, "banner" | "collections" | "products">
-): void {
+export function saveCachedStoreData(data: CachedStoreSnapshot): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(
       STORE_CACHE_STORAGE_KEY,
       JSON.stringify({
         banner: data.banner,
+        midBannerImage: data.midBannerImage,
+        fanzScreens: data.fanzScreens,
         collections: data.collections,
         products: data.products,
       })
     );
+    if (data.midBannerImage && data.midBannerImage.trim()) {
+      localStorage.setItem(MID_BANNER_STORAGE_KEY, data.midBannerImage.trim());
+    }
+    if (Array.isArray(data.fanzScreens)) {
+      localStorage.setItem(
+        FANZ_VIDEOS_STORAGE_KEY,
+        JSON.stringify(data.fanzScreens)
+      );
+    }
   } catch {
     // ignore storage quota errors
   }
 }
 
-export function getCachedStoreData(): Pick<
-  StoreData,
-  "banner" | "collections" | "products"
-> | null {
+export function getCachedStoreData(): CachedStoreSnapshot | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem(STORE_CACHE_STORAGE_KEY);
@@ -218,16 +271,31 @@ export function getCachedStoreData(): Pick<
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
-    const obj = parsed as Partial<
-      Pick<StoreData, "banner" | "collections" | "products">
-    >;
+    const obj = parsed as Partial<CachedStoreSnapshot>;
     if (
       obj.banner &&
       Array.isArray(obj.collections) &&
       Array.isArray(obj.products)
     ) {
+      let cachedMid =
+        typeof obj.midBannerImage === "string" && obj.midBannerImage.trim()
+          ? obj.midBannerImage.trim()
+          : "";
+      if (!cachedMid) {
+        const legacyMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
+        cachedMid = legacyMid?.trim() || DEFAULT_STORE_DATA.midBannerImage;
+      }
+
+      let cachedFanZ = normalizeFanZScreens(obj.fanzScreens);
+      if (cachedFanZ.length === 0) {
+        const legacyFanZ = localStorage.getItem(FANZ_VIDEOS_STORAGE_KEY);
+        cachedFanZ = normalizeFanZScreens(legacyFanZ);
+      }
+
       return {
         banner: obj.banner,
+        midBannerImage: cachedMid,
+        fanzScreens: cachedFanZ,
         collections: obj.collections,
         products: obj.products,
       };
@@ -245,6 +313,9 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
     return {
       ...DEFAULT_STORE_DATA,
       banner: cached?.banner || DEFAULT_STORE_DATA.banner,
+      midBannerImage:
+        cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage,
+      fanzScreens: cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens,
       collections:
         cached?.collections && cached.collections.length > 0
           ? cached.collections
@@ -275,22 +346,44 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
           .order("created_at", { ascending: false }),
       ]);
 
-    const banner: StoreBannerConfig = settingsRes.data
+    const settingsRow = settingsRes.data as {
+      banner_image?: string | null;
+      banner_title?: string | null;
+      banner_subtitle?: string | null;
+      mid_banner_image?: string | null;
+      fanz_screens?: unknown;
+    } | null;
+
+    const banner: StoreBannerConfig = settingsRow
       ? {
           bannerImage: serializeNormalizedMediaList(
-            settingsRes.data.banner_image,
+            settingsRow.banner_image,
             cached?.banner?.bannerImage || DEFAULT_STORE_DATA.banner.bannerImage
           ),
           bannerTitle:
-            settingsRes.data.banner_title ||
+            settingsRow.banner_title ||
             cached?.banner?.bannerTitle ||
             DEFAULT_STORE_DATA.banner.bannerTitle,
           bannerSubtitle:
-            settingsRes.data.banner_subtitle ||
+            settingsRow.banner_subtitle ||
             cached?.banner?.bannerSubtitle ||
             DEFAULT_STORE_DATA.banner.bannerSubtitle,
         }
       : cached?.banner || DEFAULT_STORE_DATA.banner;
+
+    const midBannerImage: string =
+      settingsRow?.mid_banner_image && settingsRow.mid_banner_image.trim()
+        ? resolveMediaUrl(
+            settingsRow.mid_banner_image.trim(),
+            DEFAULT_STORE_DATA.midBannerImage
+          )
+        : cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage;
+
+    const remoteFanZ = normalizeFanZScreens(settingsRow?.fanz_screens);
+    const fanzScreens: FanZScreenSlot[] =
+      remoteFanZ.length > 0
+        ? remoteFanZ
+        : cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens;
 
     const collections: CollectionItem[] =
       collectionsRes.data && collectionsRes.data.length > 0
@@ -380,14 +473,30 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
           }))
         : [];
 
-    saveCachedStoreData({ banner, collections, products });
+    saveCachedStoreData({
+      banner,
+      midBannerImage,
+      fanzScreens,
+      collections,
+      products,
+    });
 
-    return { banner, collections, products, orders };
+    return {
+      banner,
+      midBannerImage,
+      fanzScreens,
+      collections,
+      products,
+      orders,
+    };
   } catch (err) {
     console.warn("Supabase fetchStoreDataFromSupabase error:", err);
     return {
       ...DEFAULT_STORE_DATA,
       banner: cached?.banner || DEFAULT_STORE_DATA.banner,
+      midBannerImage:
+        cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage,
+      fanzScreens: cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens,
       collections:
         cached?.collections && cached.collections.length > 0
           ? cached.collections
