@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
 import { Product } from "@/data/storeData";
 import { resolveMediaUrl } from "@/data/storeConfig";
 
@@ -29,7 +30,7 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     title: "50,000mAh vs 20,000mAh Power Bank: Which One Should You Buy?",
     tag: "Buying Guide",
     readTime: "3 min read",
-    image: "/news/powerbank-compare.jpg",
+    image: "",
     summary:
       "Which power bank fits daily commuting, work, or power outages best? A clear comparison of capacity, weight, and charging cycles.",
     points: [
@@ -45,7 +46,7 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     title: "Power Bank Buying Guide: Capacity, Speed, Ports & Safety Explained",
     tag: "Tech Tips",
     readTime: "4 min read",
-    image: "/news/powerbank-guide.jpg",
+    image: "",
     summary:
       "Understanding wattage (W), USB-C PD ports, and safety protections helps you pick a reliable fast-charging power bank.",
     points: [
@@ -61,7 +62,7 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     title: "Wireless Earbuds & Neckband User Guide: Pairing, Controls & Tips",
     tag: "Audio Care",
     readTime: "3 min read",
-    image: "/news/earbuds-guide.jpg",
+    image: "",
     summary:
       "Simple habits to get clear sound, dependable call quality, and steady battery life from your wireless earbuds or neckband.",
     points: [
@@ -77,7 +78,7 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     title: "GaN Fast Chargers vs Standard Chargers: How to Keep Battery Healthy",
     tag: "Charging Guide",
     readTime: "3 min read",
-    image: "/news/charger-guide.jpg",
+    image: "",
     summary:
       "Certified wall chargers and well-rated cables help manage heat and protect your phone battery over time.",
     points: [
@@ -93,7 +94,7 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
     title: "Top Smart Watch Features to Check Before Buying",
     tag: "Wearables",
     readTime: "4 min read",
-    image: "/news/smartwatch-guide.jpg",
+    image: "",
     summary:
       "Display brightness, calling support, water resistance, and battery life are key factors when choosing a smartwatch.",
     points: [
@@ -106,49 +107,262 @@ const DEFAULT_ARTICLES: NewsArticleItem[] = [
   },
 ];
 
+function extractFirstImage(rawPath?: string | null): string {
+  if (!rawPath || !rawPath.trim()) return "";
+  const trimmed = rawPath.trim();
+
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (
+            typeof item === "string" &&
+            item.trim() &&
+            !/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(item.trim())
+          ) {
+            return item.trim();
+          }
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  if (trimmed.includes(",")) {
+    for (const part of trimmed.split(",").map((s) => s.trim())) {
+      if (part && !/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(part)) {
+        return part;
+      }
+    }
+  }
+
+  if (!/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  return "";
+}
+
+function normalizeArticles(raw: unknown): NewsArticleItem[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const list: NewsArticleItem[] = [];
+
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const title = typeof obj.title === "string" ? obj.title.trim() : "";
+    if (!title) continue;
+
+    const points = Array.isArray(obj.points)
+      ? obj.points.filter(
+          (p): p is string => typeof p === "string" && Boolean(p.trim())
+        )
+      : [];
+
+    list.push({
+      id: typeof obj.id === "string" && obj.id.trim() ? obj.id : `news-${i}`,
+      title,
+      tag:
+        typeof obj.tag === "string" && obj.tag.trim()
+          ? obj.tag.trim()
+          : "Store Update",
+      readTime:
+        typeof obj.readTime === "string" && obj.readTime.trim()
+          ? obj.readTime.trim()
+          : "3 min read",
+      image: typeof obj.image === "string" ? obj.image.trim() : "",
+      summary:
+        typeof obj.summary === "string" && obj.summary.trim()
+          ? obj.summary.trim()
+          : "Latest guide and update from GlowMore.",
+      points,
+      ctaHref:
+        typeof obj.ctaHref === "string" && obj.ctaHref.trim()
+          ? obj.ctaHref.trim()
+          : "/collections/all",
+      ctaLabel:
+        typeof obj.ctaLabel === "string" && obj.ctaLabel.trim()
+          ? obj.ctaLabel.trim()
+          : "Explore Store",
+    });
+  }
+
+  return list;
+}
+
 export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProps) {
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const loopSetRef = useRef<HTMLDivElement | null>(null);
   const [articles, setArticles] = useState<NewsArticleItem[]>(DEFAULT_ARTICLES);
-  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [dbProductImages, setDbProductImages] = useState<string[]>([]);
+  const [retryCountByKey, setRetryCountByKey] = useState<
+    Record<string, number>
+  >({});
   const [activeArticle, setActiveArticle] = useState<NewsArticleItem | null>(
     null
   );
 
   useEffect(() => {
-    const syncNewsFromStorage = () => {
+    let isMounted = true;
+
+    const readLocalArticles = () => {
       try {
         const raw = localStorage.getItem(LATEST_NEWS_STORAGE_KEY);
         if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        const parsed = normalizeArticles(JSON.parse(raw));
+        if (parsed.length > 0 && isMounted) {
           setArticles(parsed);
-          setFailedImages({});
+          setRetryCountByKey({});
         }
       } catch {
         // ignore storage errors
       }
     };
 
-    syncNewsFromStorage();
-    window.addEventListener("growmore-news-updated", syncNewsFromStorage);
-    window.addEventListener("storage", syncNewsFromStorage);
+    const syncFromSupabase = async () => {
+      readLocalArticles();
+      if (!supabase) return;
+
+      try {
+        const { data: newsRows, error: newsErr } = await supabase
+          .from("latest_news")
+          .select("*")
+          .order("sort_order", { ascending: true });
+
+        if (!newsErr && Array.isArray(newsRows) && newsRows.length > 0) {
+          const normalized = normalizeArticles(newsRows);
+          if (normalized.length > 0 && isMounted) {
+            setArticles(normalized);
+            setRetryCountByKey({});
+          }
+        } else {
+          const { data: settingRow } = await supabase
+            .from("site_settings")
+            .select("value")
+            .eq("key", "latest_news")
+            .maybeSingle();
+
+          if (settingRow && typeof settingRow.value === "string") {
+            try {
+              const parsed = normalizeArticles(JSON.parse(settingRow.value));
+              if (parsed.length > 0 && isMounted) {
+                setArticles(parsed);
+                setRetryCountByKey({});
+              }
+            } catch {
+              // ignore parse error
+            }
+          }
+        }
+
+        const { data: prodRows } = await supabase
+          .from("products")
+          .select("image_path");
+
+        if (Array.isArray(prodRows) && isMounted) {
+          const urls: string[] = [];
+          for (const row of prodRows as Array<{
+            image_path?: string | null;
+          }>) {
+            const rawImg = extractFirstImage(row.image_path);
+            if (rawImg) {
+              const resolved = resolveMediaUrl(rawImg, "");
+              if (resolved && !urls.includes(resolved)) {
+                urls.push(resolved);
+              }
+            }
+          }
+          if (urls.length > 0) {
+            setDbProductImages(urls);
+          }
+        }
+      } catch {
+        // ignore network errors
+      }
+    };
+
+    void syncFromSupabase();
+
+    window.addEventListener("growmore-news-updated", readLocalArticles);
+    window.addEventListener("storage", readLocalArticles);
+
+    let channel:
+      | ReturnType<NonNullable<typeof supabase>["channel"]>
+      | null = null;
+
+    if (supabase) {
+      channel = supabase
+        .channel("latest-news-mobile-supabase")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "latest_news" },
+          () => {
+            void syncFromSupabase();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "products" },
+          () => {
+            void syncFromSupabase();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "site_settings" },
+          () => {
+            void syncFromSupabase();
+          }
+        )
+        .subscribe();
+    }
+
     return () => {
-      window.removeEventListener("growmore-news-updated", syncNewsFromStorage);
-      window.removeEventListener("storage", syncNewsFromStorage);
+      isMounted = false;
+      window.removeEventListener("growmore-news-updated", readLocalArticles);
+      window.removeEventListener("storage", readLocalArticles);
+      if (supabase && channel) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, []);
 
-  const loopArticles = useMemo(() => {
-    if (articles.length <= 1) return articles;
-    return [...articles, ...articles];
-  }, [articles]);
+  const productImagePool = useMemo(() => {
+    const urls: string[] = [];
+
+    for (const p of products) {
+      const rawImg = extractFirstImage(p.imagePath);
+      if (rawImg) {
+        const resolved = resolveMediaUrl(rawImg, "");
+        if (resolved && !urls.includes(resolved)) {
+          urls.push(resolved);
+        }
+      }
+    }
+
+    for (const dbUrl of dbProductImages) {
+      if (dbUrl && !urls.includes(dbUrl)) {
+        urls.push(dbUrl);
+      }
+    }
+
+    if (urls.length === 0) {
+      urls.push("/banner.png");
+    }
+
+    return urls;
+  }, [products, dbProductImages]);
+
+  const activeArticles = articles.length > 0 ? articles : DEFAULT_ARTICLES;
 
   // Continuous right-to-left loop scroll (never pauses on cursor hover or click)
   useEffect(() => {
     const el = sliderRef.current;
     const setEl = loopSetRef.current;
-    if (!el || !setEl || articles.length <= 1) {
+    if (!el || !setEl || activeArticles.length <= 1) {
       return;
     }
 
@@ -171,8 +385,8 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
       lastTime = now;
 
       const setWidth = singleSet.scrollWidth + 20;
-      if (setWidth > 0) {
-        if (Math.abs(container.scrollLeft - currentScroll) > 3) {
+      if (setWidth > 0 && container.scrollWidth > container.clientWidth) {
+        if (Math.abs(container.scrollLeft - currentScroll) > 4) {
           currentScroll = container.scrollLeft % setWidth;
         }
         currentScroll += speedPxPerSecond * dt;
@@ -187,54 +401,54 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [articles.length]);
-
-  const fallbackProductImages = useMemo(() => {
-    const urls: string[] = [];
-    for (const p of products) {
-      if (p.imagePath) {
-        const resolved = resolveMediaUrl(p.imagePath, "");
-        if (resolved && !/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(resolved)) {
-          urls.push(resolved);
-        }
-      }
-      if (urls.length >= articles.length) break;
-    }
-    return urls;
-  }, [products, articles.length]);
+  }, [activeArticles.length]);
 
   const scrollByAmount = (direction: "left" | "right") => {
     const el = sliderRef.current;
     if (!el) return;
-    const distance = direction === "left" ? -340 : 340;
+    const distance = direction === "left" ? -320 : 320;
     el.scrollTo({
       left: Math.max(0, el.scrollLeft + distance),
       behavior: "smooth",
     });
   };
 
-  if (articles.length === 0) return null;
-
   const renderCard = (
     article: NewsArticleItem,
     idx: number,
     keyPrefix: string
   ) => {
-    const baseIdx = idx % Math.max(1, articles.length);
-    const resolvedSrc = article.image
-      ? resolveMediaUrl(article.image, "")
-      : "";
-    const useFallback = !resolvedSrc || failedImages[article.id];
-    const displayImage = useFallback
-      ? fallbackProductImages[
-          baseIdx % Math.max(1, fallbackProductImages.length)
-        ] || "/banner.png"
-      : resolvedSrc;
+    const uniqueKey = `${keyPrefix}-${article.id}-${idx}`;
+    const baseIdx = idx % Math.max(1, activeArticles.length);
+    const retries = retryCountByKey[uniqueKey] || 0;
+
+    const primaryProductImg =
+      productImagePool[baseIdx % productImagePool.length] || "";
+    const customArticleImg =
+      article.image && !article.image.startsWith("/news/")
+        ? resolveMediaUrl(extractFirstImage(article.image), "")
+        : "";
+
+    const candidates: string[] = [];
+    if (primaryProductImg) candidates.push(primaryProductImg);
+    if (customArticleImg && !candidates.includes(customArticleImg)) {
+      candidates.push(customArticleImg);
+    }
+    for (const pUrl of productImagePool) {
+      if (!candidates.includes(pUrl)) candidates.push(pUrl);
+    }
+    if (!candidates.includes("/banner.png")) {
+      candidates.push("/banner.png");
+    }
+
+    const displayImage =
+      candidates[Math.min(retries, candidates.length - 1)] || "/banner.png";
+    const isProductShot = displayImage !== "/banner.png";
 
     return (
       <article
-        key={`${keyPrefix}-${article.id}-${idx}`}
-        className="shrink-0 w-[275px] sm:w-[310px] lg:w-[325px] bg-[#1C243B] rounded-2xl border border-slate-700/80 hover:border-[#38BDF8] shadow-md hover:shadow-[0_12px_28px_rgba(37,99,235,0.22)] transition-all duration-300 overflow-hidden flex flex-col justify-between p-3.5"
+        key={uniqueKey}
+        className="shrink-0 w-[265px] sm:w-[310px] lg:w-[325px] bg-[#1C243B] rounded-2xl border border-slate-700/80 hover:border-[#38BDF8] shadow-md hover:shadow-[0_12px_28px_rgba(37,99,235,0.22)] transition-all duration-300 overflow-hidden flex flex-col justify-between p-3.5"
       >
         <div className="space-y-3.5">
           <button
@@ -245,14 +459,17 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
             <img
               src={displayImage}
               alt={article.title}
+              loading="eager"
               onError={() =>
-                setFailedImages((prev) => ({
+                setRetryCountByKey((prev) => ({
                   ...prev,
-                  [article.id]: true,
+                  [uniqueKey]: (prev[uniqueKey] || 0) + 1,
                 }))
               }
               className={`w-full h-full transition-transform duration-500 group-hover:scale-105 ${
-                useFallback ? "object-contain p-3 bg-white" : "object-cover"
+                isProductShot
+                  ? "object-contain p-3 bg-white"
+                  : "object-cover"
               }`}
             />
             <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#131A2C]/90 text-[#38BDF8] text-[10px] font-extrabold uppercase tracking-wide border border-[#38BDF8]/30">
@@ -283,7 +500,11 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
   };
 
   return (
-    <section aria-label="Latest News" className="w-full pt-2 pb-4 space-y-6">
+    <section
+      id="latest-news-section"
+      aria-label="Latest News"
+      className="w-full pt-2 pb-4 space-y-6"
+    >
       {/* Centered Heading + Left/Right Controls */}
       <div className="relative flex items-center justify-center">
         <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight text-center">
@@ -316,11 +537,15 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
         className="flex gap-5 overflow-x-auto pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <div ref={loopSetRef} className="flex gap-5 shrink-0">
-          {articles.map((article, idx) => renderCard(article, idx, "set-a"))}
+          {activeArticles.map((article, idx) =>
+            renderCard(article, idx, "set-a")
+          )}
         </div>
-        {loopArticles.length > articles.length && (
+        {activeArticles.length > 1 && (
           <div className="flex gap-5 shrink-0" aria-hidden="true">
-            {articles.map((article, idx) => renderCard(article, idx, "set-b"))}
+            {activeArticles.map((article, idx) =>
+              renderCard(article, idx, "set-b")
+            )}
           </div>
         )}
       </div>
