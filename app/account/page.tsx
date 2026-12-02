@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
@@ -97,6 +97,9 @@ export default function CustomerAccountPage() {
     "login"
   );
 
+  const loadedUserIdRef = useRef<string | null>(null);
+  const fetchingUserIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     try {
       const savedCart = localStorage.getItem(CART_STORAGE_KEY);
@@ -114,7 +117,7 @@ export default function CustomerAccountPage() {
     }
   }, []);
 
-  const handleUpdateQty = (productId: number, delta: number) => {
+  const handleUpdateQty = useCallback((productId: number, delta: number) => {
     setCart((prev) => {
       const updated = prev
         .map((item) =>
@@ -130,111 +133,158 @@ export default function CustomerAccountPage() {
       }
       return updated;
     });
-  };
+  }, []);
 
-  const handleClearCart = () => {
+  const handleClearCart = useCallback(() => {
     setCart([]);
     try {
       localStorage.removeItem(CART_STORAGE_KEY);
     } catch {
       // ignore
     }
-  };
+  }, []);
 
-  const loadCustomerAccount = async (currentUser: User) => {
-    if (!supabase) return;
-    setLoadingData(true);
-
-    const fallbackName =
-      (currentUser.user_metadata?.full_name as string | undefined) ||
-      currentUser.email?.split("@")[0] ||
-      "Customer";
-    const fallbackPhone =
-      (currentUser.user_metadata?.phone as string | undefined) || "";
-
-    try {
-      const { data: profileRow, error: profileErr } = await supabase
-        .from("customer_profiles")
-        .select("*")
-        .eq("id", currentUser.id)
-        .maybeSingle();
-
-      if (profileErr) {
-        setErrorMessage(
-          extractSupabaseError(profileErr, "Profile load karne mein masla aaya.")
-        );
+  const loadCustomerAccount = useCallback(
+    async (currentUser: User, force = false) => {
+      if (!supabase) {
+        setLoadingData(false);
+        return;
       }
 
-      if (profileRow) {
-        setFullName(profileRow.full_name || fallbackName);
-        setEmail(profileRow.email || currentUser.email || "");
-        setPhone(profileRow.phone || fallbackPhone);
-        setCity(profileRow.city || "");
-        setAddress(profileRow.address || "");
-      } else {
+      if (
+        !force &&
+        (loadedUserIdRef.current === currentUser.id ||
+          fetchingUserIdRef.current === currentUser.id)
+      ) {
+        setLoadingData(false);
+        return;
+      }
+
+      fetchingUserIdRef.current = currentUser.id;
+      setLoadingData(true);
+
+      const fallbackName =
+        (currentUser.user_metadata?.full_name as string | undefined) ||
+        currentUser.email?.split("@")[0] ||
+        "Customer";
+      const fallbackPhone =
+        (currentUser.user_metadata?.phone as string | undefined) || "";
+
+      try {
+        const { data: profileRow, error: profileErr } = await supabase
+          .from("customer_profiles")
+          .select("*")
+          .eq("id", currentUser.id)
+          .maybeSingle();
+
+        if (profileErr) {
+          setErrorMessage(
+            extractSupabaseError(
+              profileErr,
+              "Profile load karne mein masla aaya."
+            )
+          );
+        }
+
+        if (profileRow) {
+          setFullName(profileRow.full_name || fallbackName);
+          setEmail(profileRow.email || currentUser.email || "");
+          setPhone(profileRow.phone || fallbackPhone);
+          setCity(profileRow.city || "");
+          setAddress(profileRow.address || "");
+        } else {
+          setFullName(fallbackName);
+          setEmail(currentUser.email || "");
+          setPhone(fallbackPhone);
+          setCity("");
+          setAddress("");
+        }
+      } catch (err: unknown) {
         setFullName(fallbackName);
         setEmail(currentUser.email || "");
         setPhone(fallbackPhone);
-        setCity("");
-        setAddress("");
+        setErrorMessage(
+          extractSupabaseError(err, "Profile load karne mein masla aaya.")
+        );
       }
-    } catch (err: unknown) {
-      setFullName(fallbackName);
-      setEmail(currentUser.email || "");
-      setPhone(fallbackPhone);
-      setErrorMessage(
-        extractSupabaseError(err, "Profile load karne mein masla aaya.")
-      );
-    }
 
-    try {
-      const { data: orderRows } = await supabase
-        .from("orders")
-        .select("id, product_name, qty, unit_price, status, created_at")
-        .eq("user_id", currentUser.id)
-        .order("created_at", { ascending: false });
+      try {
+        const { data: orderRows } = await supabase
+          .from("orders")
+          .select("id, product_name, qty, unit_price, status, created_at")
+          .eq("user_id", currentUser.id)
+          .order("created_at", { ascending: false });
 
-      const list = Array.isArray(orderRows)
-        ? (orderRows as CustomerOrderRow[])
-        : [];
-      setOrders(list);
-      if (list.length > 0) {
-        setTrackedOrder((prev) => prev ?? list[0]);
-        setTrackOrderIdInput((prev) => prev || list[0].id);
+        const list = Array.isArray(orderRows)
+          ? (orderRows as CustomerOrderRow[])
+          : [];
+        setOrders(list);
+        if (list.length > 0) {
+          setTrackedOrder((prev) => prev ?? list[0]);
+          setTrackOrderIdInput((prev) => prev || list[0].id);
+        }
+        loadedUserIdRef.current = currentUser.id;
+      } catch {
+        setOrders([]);
+      } finally {
+        if (fetchingUserIdRef.current === currentUser.id) {
+          fetchingUserIdRef.current = null;
+        }
+        setLoadingData(false);
       }
-    } catch {
-      setOrders([]);
-    } finally {
-      setLoadingData(false);
-    }
-  };
+    },
+    []
+  );
 
   useEffect(() => {
+    let active = true;
+
     if (!supabase) {
       setAuthChecked(true);
       setLoadingData(false);
       return;
     }
 
-    supabase.auth.getUser().then(({ data }) => {
-      const currentUser = data.user ?? null;
-      setUser(currentUser);
-      setAuthChecked(true);
-      if (currentUser) {
-        loadCustomerAccount(currentUser);
-      } else {
-        setLoadingData(false);
-      }
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        const currentUser = session?.user ?? null;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        const currentUser = data.session?.user ?? null;
         setUser(currentUser);
         setAuthChecked(true);
         if (currentUser) {
-          loadCustomerAccount(currentUser);
+          void loadCustomerAccount(currentUser);
         } else {
+          loadedUserIdRef.current = null;
+          setLoadingData(false);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthChecked(true);
+        setLoadingData(false);
+      });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (!active) return;
+        const currentUser = session?.user ?? null;
+        setUser(currentUser);
+        setAuthChecked(true);
+
+        if (currentUser) {
+          if (
+            event === "SIGNED_IN" ||
+            event === "USER_UPDATED" ||
+            loadedUserIdRef.current !== currentUser.id
+          ) {
+            void loadCustomerAccount(currentUser, event === "USER_UPDATED");
+          } else {
+            setLoadingData(false);
+          }
+        } else {
+          loadedUserIdRef.current = null;
+          fetchingUserIdRef.current = null;
           setOrders([]);
           setTrackedOrder(null);
           setLoadingData(false);
@@ -243,9 +293,10 @@ export default function CustomerAccountPage() {
     );
 
     return () => {
+      active = false;
       listener.subscription.unsubscribe();
     };
-  }, []);
+  }, [loadCustomerAccount]);
 
   const handleTrackOrderSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -258,7 +309,9 @@ export default function CustomerAccountPage() {
     }
 
     const found = orders.find(
-      (ord) => ord.id.toLowerCase() === cleaned || ord.id.toLowerCase().includes(cleaned)
+      (ord) =>
+        ord.id.toLowerCase() === cleaned ||
+        ord.id.toLowerCase().includes(cleaned)
     );
 
     if (!found) {
@@ -341,8 +394,11 @@ export default function CustomerAccountPage() {
   };
 
   const handleLogout = async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
+    loadedUserIdRef.current = null;
+    fetchingUserIdRef.current = null;
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
     setUser(null);
     router.push("/");
   };
@@ -424,7 +480,6 @@ export default function CustomerAccountPage() {
             </div>
           </div>
         ) : (
-          /* FULL-PAGE CUSTOMER ACCOUNT WITH LEFT SIDEBAR */
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
               <div>
@@ -442,7 +497,6 @@ export default function CustomerAccountPage() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* LEFT SIDEBAR: Dashboard, Orders, Track Order, Addresses, Log out */}
               <aside className="lg:col-span-3 bg-[#141B2D] border border-slate-700/80 rounded-2xl p-3 space-y-1.5 shadow-xl">
                 <div className="px-3.5 py-3 mb-1 border-b border-slate-800">
                   <div className="text-sm font-extrabold text-white truncate">
@@ -607,7 +661,6 @@ export default function CustomerAccountPage() {
                 </div>
               </aside>
 
-              {/* RIGHT CONTENT PANEL */}
               <section className="lg:col-span-9 bg-[#141B2D] border border-slate-700/80 rounded-2xl p-6 sm:p-8 shadow-xl min-h-[420px]">
                 {statusMessage && (
                   <div className="mb-5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-300">
@@ -621,7 +674,6 @@ export default function CustomerAccountPage() {
                   </div>
                 )}
 
-                {/* TAB 1: DASHBOARD */}
                 {activeTab === "dashboard" && (
                   <div className="space-y-6">
                     <div>
@@ -727,7 +779,6 @@ export default function CustomerAccountPage() {
                   </div>
                 )}
 
-                {/* TAB 2: ORDERS */}
                 {activeTab === "orders" && (
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -824,7 +875,6 @@ export default function CustomerAccountPage() {
                   </div>
                 )}
 
-                {/* TAB 3: TRACK ORDER */}
                 {activeTab === "track" && (
                   <div className="space-y-6">
                     <div>
@@ -837,7 +887,6 @@ export default function CustomerAccountPage() {
                       </p>
                     </div>
 
-                    {/* Order ID Search Form */}
                     <form
                       onSubmit={handleTrackOrderSearch}
                       className="flex flex-col sm:flex-row gap-3"
@@ -857,7 +906,6 @@ export default function CustomerAccountPage() {
                       </button>
                     </form>
 
-                    {/* Quick Select Chips from Customer's Own Orders */}
                     {orders.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-bold text-slate-400">
@@ -890,7 +938,6 @@ export default function CustomerAccountPage() {
                       </div>
                     )}
 
-                    {/* Live Tracking Card */}
                     {trackedOrder ? (
                       <div className="bg-[#0F1524] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6">
                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
@@ -1010,7 +1057,6 @@ export default function CustomerAccountPage() {
                   </div>
                 )}
 
-                {/* TAB 4: ADDRESSES */}
                 {activeTab === "addresses" && (
                   <div className="space-y-5">
                     <div>
@@ -1130,12 +1176,15 @@ export default function CustomerAccountPage() {
         onClose={() => setLoginModalOpen(false)}
         onAuthChange={(u: User | null, prof: CustomerProfileData | null) => {
           setUser(u);
-          if (u && prof) {
-            setFullName(prof.fullName);
-            setEmail(prof.email);
-            setPhone(prof.phone);
-            setCity(prof.city);
-            setAddress(prof.address);
+          if (u) {
+            void loadCustomerAccount(u, true);
+            if (prof) {
+              setFullName(prof.fullName);
+              setEmail(prof.email);
+              setPhone(prof.phone);
+              setCity(prof.city);
+              setAddress(prof.address);
+            }
           }
         }}
         onOpenCart={() => setCartOpen(true)}

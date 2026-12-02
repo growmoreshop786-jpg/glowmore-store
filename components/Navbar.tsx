@@ -124,13 +124,9 @@ function buildProductFromEntry(
     const matched = safeCatalog.find((p) => Number(p.id) === id);
     return {
       id,
-      name: String(
-        obj.name ?? obj.title ?? matched?.name ?? "Saved Product"
-      ),
+      name: String(obj.name ?? obj.title ?? matched?.name ?? "Saved Product"),
       subtitle: String(obj.subtitle ?? matched?.subtitle ?? ""),
-      category: String(
-        obj.category ?? matched?.category ?? "Accessories"
-      ),
+      category: String(obj.category ?? matched?.category ?? "Accessories"),
       originalPrice: Number(
         obj.originalPrice ??
           obj.price ??
@@ -138,9 +134,7 @@ function buildProductFromEntry(
           matched?.originalPrice ??
           0
       ),
-      salePrice: Number(
-        obj.salePrice ?? obj.price ?? matched?.salePrice ?? 0
-      ),
+      salePrice: Number(obj.salePrice ?? obj.price ?? matched?.salePrice ?? 0),
       reviews: Number(obj.reviews ?? matched?.reviews ?? 12),
       badge: obj.badge ?? matched?.badge,
       emoji: String(obj.emoji ?? matched?.emoji ?? "🎧"),
@@ -227,7 +221,9 @@ export default function Navbar({
   }>({ left: 0, width: 0, opacity: 0 });
 
   const navContainerRef = useRef<HTMLElement | null>(null);
-  const navItemRefs = useRef<Record<Exclude<NavTabKey, null>, HTMLElement | null>>({
+  const navItemRefs = useRef<
+    Record<Exclude<NavTabKey, null>, HTMLElement | null>
+  >({
     home: null,
     products: null,
     collections: null,
@@ -236,7 +232,14 @@ export default function Navbar({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const productsDropdownRef = useRef<HTMLDivElement | null>(null);
 
+  const productsRef = useRef<Product[]>(products);
+  productsRef.current = products;
+
   const activeUserId = loggedInUser?.id ?? null;
+  const activeUserIdRef = useRef<string | null>(activeUserId);
+  activeUserIdRef.current = activeUserId;
+
+  const lastDbSyncedUserRef = useRef<string | null>(null);
 
   const showWishlistNotice = useCallback((message: string) => {
     setWishlistNotice(message);
@@ -251,13 +254,25 @@ export default function Navbar({
   }, [wishlistNotice]);
 
   const syncWishlist = useCallback(
-    async (overrideUserId?: string | null) => {
+    async (overrideUserId?: string | null, fetchRemote = false) => {
       const targetUserId =
-        overrideUserId !== undefined ? overrideUserId : activeUserId;
-      const localItems = readScopedWishlistItems(targetUserId, products);
+        overrideUserId !== undefined ? overrideUserId : activeUserIdRef.current;
+      const localItems = readScopedWishlistItems(
+        targetUserId,
+        productsRef.current
+      );
       setWishlistItems(localItems);
 
-      if (!supabase || !targetUserId) return;
+      if (!supabase || !targetUserId) {
+        lastDbSyncedUserRef.current = null;
+        return;
+      }
+
+      if (!fetchRemote && lastDbSyncedUserRef.current === targetUserId) {
+        return;
+      }
+
+      lastDbSyncedUserRef.current = targetUserId;
 
       const { data, error } = await supabase
         .from("wishlists")
@@ -268,7 +283,7 @@ export default function Navbar({
       if (!error && Array.isArray(data)) {
         const dbItems = data
           .map((row, idx) =>
-            buildProductFromEntry(row.product_id, idx, products)
+            buildProductFromEntry(row.product_id, idx, productsRef.current)
           )
           .filter((item): item is Product => item !== null);
         setWishlistItems(dbItems);
@@ -282,7 +297,7 @@ export default function Navbar({
         }
       }
     },
-    [activeUserId, products]
+    []
   );
 
   useEffect(() => {
@@ -291,11 +306,11 @@ export default function Navbar({
     };
 
     const handleWishlistEvent = () => {
-      void syncWishlist();
+      void syncWishlist(activeUserIdRef.current, false);
     };
 
     syncSaleLabel();
-    void syncWishlist();
+    void syncWishlist(activeUserIdRef.current, false);
     window.addEventListener("storage", syncSaleLabel);
     window.addEventListener("storage", handleWishlistEvent);
     window.addEventListener("growmore-campaign-updated", syncSaleLabel);
@@ -312,10 +327,16 @@ export default function Navbar({
 
   useEffect(() => {
     if (!supabase) return;
+    let active = true;
 
-    supabase.auth.getUser().then(({ data }) => {
-      const u = data.user ?? null;
-      setLoggedInUser(u);
+    const applyUserState = (u: User | null, shouldFetchRemote: boolean) => {
+      if (!active) return;
+      setLoggedInUser((prev) => {
+        if (prev?.id === u?.id && prev?.email === u?.email) {
+          return prev;
+        }
+        return u;
+      });
       if (u) {
         const metaName =
           (u.user_metadata?.full_name as string | undefined) ||
@@ -325,27 +346,34 @@ export default function Navbar({
       } else {
         setLoggedInLabel(null);
       }
-      void syncWishlist(u?.id ?? null);
-    });
+      void syncWishlist(u?.id ?? null, shouldFetchRemote);
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        applyUserState(data.session?.user ?? null, true);
+      })
+      .catch(() => {
+        // ignore auth session error
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
+        if (!active) return;
+        if (event === "TOKEN_REFRESHED") return;
         const u = session?.user ?? null;
-        setLoggedInUser(u);
-        if (u) {
-          const metaName =
-            (u.user_metadata?.full_name as string | undefined) ||
-            u.email?.split("@")[0] ||
-            "Account";
-          setLoggedInLabel(metaName);
-        } else {
-          setLoggedInLabel(null);
-        }
-        void syncWishlist(u?.id ?? null);
+        const shouldFetchRemote =
+          event === "SIGNED_IN" ||
+          event === "USER_UPDATED" ||
+          lastDbSyncedUserRef.current !== (u?.id ?? null);
+        applyUserState(u, shouldFetchRemote);
       }
     );
 
     return () => {
+      active = false;
       listener.subscription.unsubscribe();
     };
   }, [syncWishlist]);
@@ -435,7 +463,8 @@ export default function Navbar({
     setLoggedInUser(u);
     if (!u) {
       setLoggedInLabel(null);
-      void syncWishlist(null);
+      lastDbSyncedUserRef.current = null;
+      void syncWishlist(null, false);
       return;
     }
     setLoggedInLabel(
@@ -444,11 +473,11 @@ export default function Navbar({
         u.email?.split("@")[0] ||
         "Account"
     );
-    void syncWishlist(u.id);
+    void syncWishlist(u.id, true);
   };
 
   const handleOpenWishlistDrawer = () => {
-    void syncWishlist();
+    void syncWishlist(activeUserIdRef.current, false);
     if (onOpenWishlist) {
       onOpenWishlist();
     }
