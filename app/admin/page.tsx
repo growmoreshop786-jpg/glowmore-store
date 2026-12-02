@@ -25,12 +25,13 @@ import {
 
 export type { FanZScreenSlot };
 
-const ADMIN_PASSCODE = "growmore2026";
+const ADMIN_PASSCODE = "basir369";
 const COLLECTION_BANNERS_STORAGE_KEY = "growmore_collection_banners_v1";
 const SALE_CAMPAIGN_STORAGE_KEY = "growmore_sale_campaign_v1";
 const LATEST_NEWS_STORAGE_KEY = "growmore_latest_news_v1";
 const NEWSLETTER_STORAGE_KEY = "glowmore_newsletter_subscribers_v1";
 export const APP_CONFIG_STORAGE_KEY = "glowmore_app_download_config_v1";
+export const MID_BANNER_ENABLED_STORAGE_KEY = "growmore_mid_banner_enabled_v1";
 
 export interface GlowMoreAppConfig {
   downloadUrl: string;
@@ -224,6 +225,57 @@ const QUICK_COLOR_PRESETS = [
   "White",
 ];
 
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function alignCollectionsWithWebsite(
+  rawCollections?: CollectionItem[] | null
+): CollectionWithBanner[] {
+  const source =
+    Array.isArray(rawCollections) && rawCollections.length > 0
+      ? rawCollections
+      : COLLECTIONS;
+
+  const bySlug = new Map<string, CollectionWithBanner>();
+  for (const item of source) {
+    const key = slugify(item.filterValue || item.label);
+    if (key && !bySlug.has(key)) {
+      bySlug.set(key, { ...(item as CollectionWithBanner) });
+    }
+  }
+
+  const ordered: CollectionWithBanner[] = [];
+  for (const baseCol of COLLECTIONS) {
+    const key = slugify(baseCol.filterValue || baseCol.label);
+    const matched = bySlug.get(key);
+    if (matched) {
+      ordered.push({
+        ...baseCol,
+        ...matched,
+        label: matched.label || baseCol.label,
+        filterValue: matched.filterValue || baseCol.filterValue,
+        imagePath: matched.imagePath || baseCol.imagePath,
+        fallbackIcon: matched.fallbackIcon || baseCol.fallbackIcon,
+      });
+      bySlug.delete(key);
+    } else {
+      ordered.push({ ...(baseCol as CollectionWithBanner) });
+    }
+  }
+
+  for (const extraCol of bySlug.values()) {
+    ordered.push(extraCol);
+  }
+
+  return ordered;
+}
+
 function buildFourFanZSlots(
   rawSlots?: FanZScreenSlot[] | null
 ): FanZScreenSlot[] {
@@ -242,15 +294,6 @@ function buildFourFanZSlots(
       productId: typeof found?.productId === "number" ? found.productId : null,
     };
   });
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/&/g, "and")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }
 
 function isVideoUrl(url?: string | null): boolean {
@@ -587,6 +630,8 @@ function playNewOrderChime() {
 export default function GlowMoreAdminPage() {
   const [unlocked, setUnlocked] = useState(false);
   const [passInput, setPassInput] = useState("");
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [loginError, setLoginError] = useState("");
   const [tab, setTab] = useState<AdminTab>("products");
   const [statusMsg, setStatusMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -618,8 +663,9 @@ export default function GlowMoreAdminPage() {
     "Stylish. Durable. Always with You."
   );
 
-  // Mid Banner (Shown between Shop by Collection & Best Sellers)
+  // Mid Banner (Shown between Shop by Collection & Best Sellers) + ON/OFF Toggle
   const [midBannerImage, setMidBannerImage] = useState("/mid-banner.png");
+  const [midBannerEnabled, setMidBannerEnabled] = useState(true);
 
   // Latest News Slider items
   const [newsList, setNewsList] = useState<AdminNewsArticle[]>(
@@ -635,8 +681,9 @@ export default function GlowMoreAdminPage() {
   const [newsCtaHref, setNewsCtaHref] = useState("/collections/all");
   const [newsCtaLabel, setNewsCtaLabel] = useState("Explore Store");
 
-  const [collections, setCollections] =
-    useState<CollectionWithBanner[]>(COLLECTIONS);
+  const [collections, setCollections] = useState<CollectionWithBanner[]>(() =>
+    alignCollectionsWithWebsite(COLLECTIONS)
+  );
   const [products, setProducts] = useState<ProductWithColors[]>(PRODUCTS);
   const [orders, setOrders] = useState<AdminOrderRecord[]>([]);
   const [subscribers, setSubscribers] = useState<SubscriberRecord[]>([]);
@@ -783,14 +830,12 @@ export default function GlowMoreAdminPage() {
     if (supabase) {
       setBusy(true);
 
-      // 1. Save in store_settings (for Admin Panel)
       const { error: storeErr } = await supabase.from("store_settings").upsert({
         id: "main",
         app_download_url: cleaned.downloadUrl,
         app_version: cleaned.version,
       });
 
-      // 2. Save in site_settings (for StoreFooter QR Code & Download App button)
       const { error: siteErr } = await supabase.from("site_settings").upsert(
         {
           key: "app_download_url",
@@ -1104,29 +1149,91 @@ export default function GlowMoreAdminPage() {
       bannerSubtitle,
     },
     nextMidBanner = midBannerImage,
-    nextFanZ = fanzScreens
+    nextFanZ = fanzScreens,
+    nextMidBannerEnabled = midBannerEnabled
   ) => {
     const existingCache = getCachedStoreData();
+    const alignedCols = alignCollectionsWithWebsite(nextCols);
     saveCachedStoreData({
       banner: nextBanner,
-      midBannerImage:
-        nextMidBanner.trim() ||
-        existingCache?.midBannerImage ||
-        "/mid-banner.png",
+      midBannerImage: nextMidBannerEnabled
+        ? nextMidBanner.trim() ||
+          existingCache?.midBannerImage ||
+          "/mid-banner.png"
+        : "",
       fanzScreens:
         Array.isArray(nextFanZ) && nextFanZ.length > 0
           ? nextFanZ
           : existingCache?.fanzScreens || [],
-      collections: nextCols,
+      collections: alignedCols,
       products:
         nextProds.length > 0 ? nextProds : existingCache?.products || PRODUCTS,
     });
+  };
+
+  const persistMidBannerVisibility = async (
+    enabled: boolean,
+    bannerUrl = midBannerImage,
+    silent = false
+  ) => {
+    setMidBannerEnabled(enabled);
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(
+          MID_BANNER_ENABLED_STORAGE_KEY,
+          enabled ? "true" : "false"
+        );
+        if (enabled && bannerUrl.trim()) {
+          localStorage.setItem(MID_BANNER_STORAGE_KEY, bannerUrl.trim());
+        }
+        window.dispatchEvent(new Event("growmore-mid-banner-updated"));
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    syncStoreCache(
+      collections,
+      products,
+      undefined,
+      bannerUrl,
+      fanzScreens,
+      enabled
+    );
+
+    if (supabase) {
+      const { error } = await supabase.from("store_settings").upsert({
+        id: "main",
+        mid_banner_enabled: enabled,
+      });
+      if (error && !silent) {
+        notify(
+          `Toggle local/cache mein save ho gaya (${
+            enabled ? "ON" : "OFF"
+          }). Supabase column 'mid_banner_enabled' optional hai.`
+        );
+        return;
+      }
+    }
+
+    if (!silent) {
+      notify(
+        enabled
+          ? "Mid Banner ON kar diya gaya hai — ab website par dikhega!"
+          : "Mid Banner OFF kar diya gaya hai — ab website par chhupa hua hai!"
+      );
+    }
   };
 
   // Mid Banner Handlers
   const loadMidBannerConfig = () => {
     if (typeof window === "undefined") return;
     try {
+      const savedEnabled = localStorage.getItem(MID_BANNER_ENABLED_STORAGE_KEY);
+      if (savedEnabled !== null) {
+        setMidBannerEnabled(savedEnabled !== "false");
+      }
       const saved = localStorage.getItem(MID_BANNER_STORAGE_KEY);
       if (saved && saved.trim()) {
         setMidBannerImage(saved.trim());
@@ -1170,10 +1277,21 @@ export default function GlowMoreAdminPage() {
       }
     }
 
-    syncStoreCache(collections, products, undefined, cleanUrl, fanzScreens);
+    syncStoreCache(
+      collections,
+      products,
+      undefined,
+      cleanUrl,
+      fanzScreens,
+      midBannerEnabled
+    );
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem(MID_BANNER_STORAGE_KEY, cleanUrl);
+        localStorage.setItem(
+          MID_BANNER_ENABLED_STORAGE_KEY,
+          midBannerEnabled ? "true" : "false"
+        );
         window.dispatchEvent(new Event("growmore-mid-banner-updated"));
       } catch {
         // ignore storage errors
@@ -1181,7 +1299,9 @@ export default function GlowMoreAdminPage() {
     }
 
     notify(
-      "Mid Banner Supabase + LocalStorage mein save ho gaya — ab Best Sellers ke upar live dikhega!"
+      midBannerEnabled
+        ? "Mid Banner save ho gaya — ab Best Sellers ke upar live dikhega!"
+        : "Mid Banner save ho gaya (abhi OFF hai — ON karne par website par dikhega)."
     );
   };
 
@@ -1526,7 +1646,14 @@ export default function GlowMoreAdminPage() {
       }
     }
 
-    syncStoreCache(collections, products, undefined, midBannerImage, cleaned);
+    syncStoreCache(
+      collections,
+      products,
+      undefined,
+      midBannerImage,
+      cleaned,
+      midBannerEnabled
+    );
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem(FANZ_VIDEOS_STORAGE_KEY, JSON.stringify(cleaned));
@@ -1628,6 +1755,18 @@ export default function GlowMoreAdminPage() {
     setBannerTitle(data.banner.bannerTitle);
     setBannerSubtitle(data.banner.bannerSubtitle);
 
+    let effectiveMidBannerEnabled = true;
+    if (typeof window !== "undefined") {
+      try {
+        const localToggle = localStorage.getItem(MID_BANNER_ENABLED_STORAGE_KEY);
+        if (localToggle !== null) {
+          effectiveMidBannerEnabled = localToggle !== "false";
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     if (data.midBannerImage && data.midBannerImage.trim()) {
       setMidBannerImage(data.midBannerImage.trim());
     }
@@ -1638,9 +1777,8 @@ export default function GlowMoreAdminPage() {
     }
 
     const localBanners = readSavedCollectionBanners();
-    const mergedCollections: CollectionWithBanner[] = (
-      data.collections || COLLECTIONS
-    ).map((col) => {
+    const alignedCols = alignCollectionsWithWebsite(data.collections);
+    const mergedCollections: CollectionWithBanner[] = alignedCols.map((col) => {
       const remoteCol = col as CollectionItem & {
         banner_image?: string;
         bannerImage?: string;
@@ -1710,14 +1848,14 @@ export default function GlowMoreAdminPage() {
 
     if (supabase) {
       try {
-        let remoteUrl = "";
-        let remoteVer = "";
-
         const { data: settingsRow } = await supabase
           .from("store_settings")
-          .select("app_download_url, app_version")
+          .select("*")
           .eq("id", "main")
           .maybeSingle();
+
+        let remoteUrl = "";
+        let remoteVer = "";
 
         if (settingsRow) {
           const sRow = settingsRow as Record<string, unknown>;
@@ -1729,7 +1867,22 @@ export default function GlowMoreAdminPage() {
             typeof sRow.app_version === "string" && sRow.app_version.trim()
               ? sRow.app_version.trim()
               : "";
+          if (typeof sRow.mid_banner_enabled === "boolean") {
+            effectiveMidBannerEnabled = sRow.mid_banner_enabled;
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem(
+                  MID_BANNER_ENABLED_STORAGE_KEY,
+                  sRow.mid_banner_enabled ? "true" : "false"
+                );
+              } catch {
+                // ignore
+              }
+            }
+          }
         }
+
+        setMidBannerEnabled(effectiveMidBannerEnabled);
 
         if (!remoteUrl) {
           const { data: siteSettingRow } = await supabase
@@ -1792,7 +1945,8 @@ export default function GlowMoreAdminPage() {
             mergedProducts,
             data.banner,
             data.midBannerImage,
-            hydratedFanZ
+            hydratedFanZ,
+            effectiveMidBannerEnabled
           );
           return;
         }
@@ -1801,6 +1955,7 @@ export default function GlowMoreAdminPage() {
       }
     }
 
+    setMidBannerEnabled(effectiveMidBannerEnabled);
     const enrichedFallbackOrders = await enrichOrdersWithProfiles(baseOrders);
     knownOrderIdsRef.current = new Set(enrichedFallbackOrders.map((o) => o.id));
     initialOrdersLoadedRef.current = true;
@@ -1819,7 +1974,8 @@ export default function GlowMoreAdminPage() {
       mergedProducts,
       data.banner,
       data.midBannerImage,
-      hydratedFanZ
+      hydratedFanZ,
+      effectiveMidBannerEnabled
     );
   }, [loadAppConfig, syncSubscribersLive, syncContactMessagesLive]);
 
@@ -1986,7 +2142,21 @@ export default function GlowMoreAdminPage() {
   ]);
 
   const handleSyncDefaultsToSupabase = async () => {
-    if (!supabase) return notify("Supabase configured nahi hai.");
+    const syncedCollections = alignCollectionsWithWebsite(collections);
+    setCollections(syncedCollections);
+
+    if (!supabase) {
+      syncStoreCache(
+        syncedCollections,
+        products,
+        undefined,
+        midBannerImage,
+        fanzScreens,
+        midBannerEnabled
+      );
+      return notify("Collections aur store cache website ke mutabik sync ho gaye!");
+    }
+
     setBusy(true);
     try {
       const serializedBanner = getSerializedBannerValue(
@@ -2002,7 +2172,7 @@ export default function GlowMoreAdminPage() {
         fanz_screens: fanzScreens,
       });
 
-      const colRows = collections.map((c, idx) => ({
+      const colRows = syncedCollections.map((c, idx) => ({
         id: slugify(c.filterValue),
         label: c.label,
         filter_value: c.filterValue,
@@ -2029,7 +2199,7 @@ export default function GlowMoreAdminPage() {
       await supabase.from("products").upsert(prodRows);
 
       syncStoreCache(
-        collections,
+        syncedCollections,
         products,
         {
           bannerImage: serializedBanner,
@@ -2037,9 +2207,10 @@ export default function GlowMoreAdminPage() {
           bannerSubtitle,
         },
         midBannerImage,
-        fanzScreens
+        fanzScreens,
+        midBannerEnabled
       );
-      notify("Default data Supabase mein sync ho gaya!");
+      notify("Website collections & store data Supabase mein sync ho gaye!");
       await loadAll();
     } catch (e: unknown) {
       notify(e instanceof Error ? e.message : "Sync error");
@@ -2127,7 +2298,8 @@ export default function GlowMoreAdminPage() {
         bannerSubtitle,
       },
       midBannerImage,
-      fanzScreens
+      fanzScreens,
+      midBannerEnabled
     );
     notify("Hero Banner(s) Supabase mein save ho gaye!");
   };
@@ -2182,7 +2354,7 @@ export default function GlowMoreAdminPage() {
       fallbackIcon: newColIcon.trim() || "🎧",
     };
 
-    const updated = [...collections, created];
+    const updated = alignCollectionsWithWebsite([...collections, created]);
     setCollections(updated);
     if (created.bannerImage) {
       saveCollectionBannerLocal(created.filterValue, created.bannerImage);
@@ -2286,8 +2458,8 @@ export default function GlowMoreAdminPage() {
       fallbackIcon: nextIcon,
     };
 
-    const nextCollections = collections.map((item, i) =>
-      i === idx ? updatedItem : item
+    const nextCollections = alignCollectionsWithWebsite(
+      collections.map((item, i) => (i === idx ? updatedItem : item))
     );
 
     const oldFilterLower = editColOriginalFilter.trim().toLowerCase();
@@ -2844,43 +3016,132 @@ export default function GlowMoreAdminPage() {
     });
   };
 
+  // PROFESSIONAL LOGIN UI (NO PASSWORD HINT SHOWN)
   if (!unlocked) {
     return (
-      <div className="min-h-screen bg-[#F3F4F6] text-neutral-900 flex items-center justify-center p-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (passInput === ADMIN_PASSCODE) setUnlocked(true);
-            else alert("Galat passcode! Default: growmore2026");
-          }}
-          className="bg-white border border-gray-200 rounded-3xl p-8 max-w-sm w-full space-y-5 shadow-md"
-        >
-          <div>
-            <span className="text-xs font-bold uppercase text-[#D97706]">
-              GlowMore Control Center
-            </span>
-            <h1 className="text-2xl font-black mt-1 text-[#3B0764]">
-              Admin Login
-            </h1>
-            <p className="text-xs text-neutral-500 mt-1">
-              Passcode:{" "}
-              <code className="text-[#581C87] font-bold">growmore2026</code>
-            </p>
+      <div className="min-h-screen bg-gradient-to-br from-[#1B0633] via-[#3B0764] to-[#111827] text-white flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-white text-neutral-900 rounded-3xl overflow-hidden shadow-2xl border border-white/15">
+          {/* Left Brand Panel */}
+          <div className="lg:col-span-5 bg-gradient-to-b from-[#2A0548] via-[#3B0764] to-[#1F1135] text-white p-7 sm:p-8 flex flex-col justify-between space-y-8">
+            <div className="space-y-4">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-extrabold uppercase tracking-wider text-[#FCD34D]">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                GlowMore Studio
+              </div>
+
+              <div>
+                <h1 className="text-3xl font-black tracking-tight">
+                  Glow<span className="text-[#FCD34D]">More</span>
+                </h1>
+                <p className="text-xs text-purple-100/85 mt-2 leading-relaxed">
+                  Manage products, collections, banners, live customer orders,
+                  messages, and app QR releases from one central workspace.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-white/10 pt-5 text-xs text-purple-100/80">
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-white/10 flex items-center justify-center">
+                  ⚡
+                </span>
+                <span>Real-Time Order &amp; Store Sync</span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-white/10 flex items-center justify-center">
+                  🎛️
+                </span>
+                <span>Instant Banner &amp; Section Controls</span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-white/10 flex items-center justify-center">
+                  🔒
+                </span>
+                <span>Protected Admin Workspace</span>
+              </div>
+            </div>
           </div>
-          <input
-            type="password"
-            placeholder="Enter Admin Passcode"
-            value={passInput}
-            onChange={(e) => setPassInput(e.target.value)}
-            className="w-full bg-[#F3F4F6] border border-gray-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#581C87]"
-          />
-          <button
-            type="submit"
-            className="w-full bg-[#3B0764] hover:bg-[#581C87] text-white font-bold py-3 rounded-xl text-sm cursor-pointer transition shadow-sm"
-          >
-            Open Admin Dashboard
-          </button>
-        </form>
+
+          {/* Right Login Form */}
+          <div className="lg:col-span-7 p-7 sm:p-10 flex flex-col justify-center">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (passInput === ADMIN_PASSCODE) {
+                  setLoginError("");
+                  setUnlocked(true);
+                } else {
+                  setLoginError("Invalid admin passcode. Please try again.");
+                }
+              }}
+              className="space-y-5 max-w-md w-full mx-auto"
+            >
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#D97706]">
+                  Restricted Access
+                </span>
+                <h2 className="text-2xl font-black text-[#3B0764] mt-1">
+                  Admin Sign In
+                </h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  Enter your administrator passcode to access the store dashboard.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-passcode"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-gray-700"
+                >
+                  Admin Passcode
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-passcode"
+                    type={showPasscode ? "text" : "password"}
+                    autoFocus
+                    placeholder="••••••••••••"
+                    value={passInput}
+                    onChange={(e) => {
+                      setPassInput(e.target.value);
+                      if (loginError) setLoginError("");
+                    }}
+                    className="w-full bg-[#F9FAFB] border border-gray-300 rounded-2xl pl-4 pr-16 py-3.5 text-sm font-medium focus:bg-white focus:outline-none focus:border-[#3B0764] focus:ring-2 focus:ring-purple-100 transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-extrabold text-[#3B0764] hover:text-[#581C87] px-2 py-1 rounded-lg cursor-pointer"
+                  >
+                    {showPasscode ? "Hide" : "Show"}
+                  </button>
+                </div>
+                {loginError && (
+                  <p className="text-xs font-bold text-red-600 pt-1">
+                    {loginError}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-[#3B0764] hover:bg-[#581C87] text-white font-extrabold py-3.5 rounded-2xl text-sm cursor-pointer transition shadow-md"
+              >
+                Continue to Dashboard →
+              </button>
+
+              <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
+                <span>GlowMore Storefront</span>
+                <Link
+                  href="/"
+                  className="font-bold text-[#3B0764] hover:underline"
+                >
+                  ← Back to Website
+                </Link>
+              </div>
+            </form>
+          </div>
+        </div>
       </div>
     );
   }
@@ -2954,7 +3215,7 @@ export default function GlowMoreAdminPage() {
     {
       key: "collections",
       label: "Collections",
-      subtitle: "1000×1000 circle & 1600×550 banner",
+      subtitle: "Synced with website collections",
       icon: "🗂️",
       badge: String(collections.length),
     },
@@ -2968,8 +3229,9 @@ export default function GlowMoreAdminPage() {
     {
       key: "midbanner",
       label: "Mid Banner",
-      subtitle: "1440 × 360 px above Best Sellers",
+      subtitle: midBannerEnabled ? "Status: ON (Visible)" : "Status: OFF (Hidden)",
       icon: "🎯",
+      badge: midBannerEnabled ? "ON" : "OFF",
     },
     {
       key: "sale",
@@ -3121,7 +3383,7 @@ export default function GlowMoreAdminPage() {
             disabled={busy}
             className="w-full bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold py-2.5 px-3.5 rounded-xl cursor-pointer transition"
           >
-            {busy ? "Syncing..." : "Sync Default Data"}
+            {busy ? "Syncing..." : "Sync Store & Collections"}
           </button>
           <Link
             href="/"
@@ -3166,6 +3428,7 @@ export default function GlowMoreAdminPage() {
               <button
                 type="button"
                 onClick={() => {
+                  void loadAll();
                   syncOrdersLive(false);
                   void syncSubscribersLive();
                   void syncContactMessagesLive();
@@ -3798,21 +4061,58 @@ export default function GlowMoreAdminPage() {
             </div>
           )}
 
-          {/* TAB 2: MID BANNER */}
+          {/* TAB 2: MID BANNER WITH ON / OFF TOGGLE */}
           {tab === "midbanner" && (
             <form
               onSubmit={handleSaveMidBanner}
               className="bg-white rounded-2xl border border-gray-200 p-6 space-y-5 max-w-3xl shadow-2xs"
             >
-              <div>
-                <h2 className="text-lg font-black uppercase text-[#3B0764]">
-                  Mid Banner (Above Best Sellers)
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Yeh banner home page par Shop by Collection aur Best Sellers
-                  ke darmiyan show hota hai.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-gray-100">
+                <div>
+                  <h2 className="text-lg font-black uppercase text-[#3B0764]">
+                    Mid Banner (Above Best Sellers)
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Home page par Shop by Collection aur Best Sellers ke
+                    darmiyan show hota hai.
+                  </p>
+                </div>
+
+                {/* ON / OFF BUTTON */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={midBannerEnabled}
+                  onClick={() =>
+                    void persistMidBannerVisibility(!midBannerEnabled)
+                  }
+                  className={`inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl border text-xs font-black uppercase tracking-wide cursor-pointer transition shadow-2xs ${
+                    midBannerEnabled
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                      : "bg-gray-100 border-gray-300 text-gray-600"
+                  }`}
+                >
+                  <span>Mid Banner: {midBannerEnabled ? "ON" : "OFF"}</span>
+                  <span
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+                      midBannerEnabled ? "bg-emerald-600" : "bg-gray-400"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                        midBannerEnabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </span>
+                </button>
               </div>
+
+              {!midBannerEnabled && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs font-bold text-amber-900">
+                  ⚠️ Mid Banner abhi OFF hai — website par dikhai nahi dega.
+                  Wapas dikhane ke liye upar ON/OFF button dabayein.
+                </div>
+              )}
 
               <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 text-xs text-[#3B0764] space-y-1">
                 <div className="font-extrabold">
@@ -3826,7 +4126,11 @@ export default function GlowMoreAdminPage() {
                 </p>
               </div>
 
-              <div className="w-full h-56 rounded-2xl overflow-hidden bg-[#131A2C] border border-gray-200 flex items-center justify-center">
+              <div
+                className={`w-full h-56 rounded-2xl overflow-hidden bg-[#131A2C] border border-gray-200 flex items-center justify-center transition ${
+                  midBannerEnabled ? "opacity-100" : "opacity-40 grayscale"
+                }`}
+              >
                 {activeMidBannerPreview &&
                 isVideoUrl(activeMidBannerPreview) ? (
                   <video
@@ -3888,7 +4192,7 @@ export default function GlowMoreAdminPage() {
             </form>
           )}
 
-          {/* TAB 3: COLLECTIONS */}
+          {/* TAB 3: COLLECTIONS (SYNCED WITH WEBSITE COLLECTIONS) */}
           {tab === "collections" && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
               <form
@@ -3900,8 +4204,7 @@ export default function GlowMoreAdminPage() {
                     Add New Collection
                   </h2>
                   <p className="text-[11px] text-gray-500">
-                    Save hotay hi home row, navbar aur collection page par live
-                    show hoga.
+                    Website aur admin panel ki collections synced rehti hain.
                   </p>
                   <div className="bg-purple-50 border border-purple-200 rounded-lg p-2 text-[11px] font-bold text-[#3B0764] mt-1">
                     📐 Required Sizes:
@@ -4041,282 +4344,302 @@ export default function GlowMoreAdminPage() {
                 </button>
               </form>
 
-              <div className="lg:col-span-8 grid grid-cols-1 md:grid-cols-2 gap-6">
-                {collections.map((col, idx) => {
-                  const colSlug = slugify(col.filterValue);
-                  const isEditingThis = editingColIdx === idx;
+              <div className="lg:col-span-8 space-y-4">
+                <div className="bg-white rounded-2xl border border-gray-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                  <div className="text-xs font-bold text-[#3B0764]">
+                    ✓ Showing {collections.length} collections matched with
+                    website storefront
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleSyncDefaultsToSupabase}
+                    className="text-xs font-extrabold px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#3B0764] cursor-pointer transition"
+                  >
+                    ↻ Sync With Website
+                  </button>
+                </div>
 
-                  return (
-                    <div
-                      key={`${col.filterValue}-${col.label}-${idx}`}
-                      className="bg-white rounded-2xl border border-gray-200 p-5 flex flex-col justify-between space-y-4 shadow-2xs"
-                    >
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-12 h-12 rounded-full overflow-hidden bg-[#F3F4F6] border border-gray-200 shrink-0 flex items-center justify-center text-lg">
-                              {col.imagePath ? (
-                                <img
-                                  src={col.imagePath}
-                                  alt={col.label}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                col.fallbackIcon || "🎧"
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <h3 className="font-extrabold text-sm text-[#3B0764] truncate">
-                                {col.label}
-                              </h3>
-                              <p className="text-[11px] text-neutral-500 truncate">
-                                {col.filterValue}
-                              </p>
-                            </div>
-                          </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {collections.map((col, idx) => {
+                    const colSlug = slugify(col.filterValue);
+                    const isEditingThis = editingColIdx === idx;
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <Link
-                              href={`/collections/${colSlug}`}
-                              className="text-[11px] font-bold text-[#581C87] hover:underline px-1"
-                            >
-                              Open →
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                isEditingThis
-                                  ? handleCancelEditCollection()
-                                  : handleStartEditCollection(idx)
-                              }
-                              disabled={busy}
-                              className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-purple-50 text-[#3B0764] hover:bg-purple-100 cursor-pointer transition"
-                            >
-                              {isEditingThis ? "Close" : "Edit"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveCollection(idx)}
-                              disabled={busy}
-                              className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 cursor-pointer transition"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </div>
-
-                        {isEditingThis ? (
-                          <div className="bg-[#F9FAFB] border border-purple-200 rounded-xl p-3.5 space-y-3">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              <div>
-                                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                  Collection Name
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editColLabel}
-                                  onChange={(e) =>
-                                    setEditColLabel(e.target.value)
-                                  }
-                                  className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                  Filter Value
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editColFilterValue}
-                                  onChange={(e) =>
-                                    setEditColFilterValue(e.target.value)
-                                  }
-                                  className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                              <div className="sm:col-span-2">
-                                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                  Circle Photo URL (1000 × 1000 px)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editColImagePath}
-                                  onChange={(e) =>
-                                    setEditColImagePath(e.target.value)
-                                  }
-                                  className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                  Emoji
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editColIcon}
-                                  onChange={(e) =>
-                                    setEditColIcon(e.target.value)
-                                  }
-                                  className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                Page Banner URL (1600 × 550 px)
-                              </label>
-                              <input
-                                type="text"
-                                value={editColBannerImage}
-                                onChange={(e) =>
-                                  setEditColBannerImage(e.target.value)
-                                }
-                                className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
-                              />
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2">
-                              <label className="bg-white hover:bg-gray-100 border border-gray-300 text-[#3B0764] text-[11px] font-bold py-1.5 px-2.5 rounded-lg cursor-pointer transition">
-                                Circle (1000×1000)
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  disabled={busy}
-                                  onChange={(e) =>
-                                    handleEditCollectionCircleFile(
-                                      e.target.files?.[0]
-                                    )
-                                  }
-                                />
-                              </label>
-
-                              <label className="bg-white hover:bg-gray-100 border border-gray-300 text-[#581C87] text-[11px] font-bold py-1.5 px-2.5 rounded-lg cursor-pointer transition">
-                                Banner (1600×550)
-                                <input
-                                  type="file"
-                                  accept="image/*,video/*"
-                                  className="hidden"
-                                  disabled={busy}
-                                  onChange={(e) =>
-                                    handleEditCollectionBannerFile(
-                                      e.target.files?.[0]
-                                    )
-                                  }
-                                />
-                              </label>
-
-                              <button
-                                type="button"
-                                onClick={() => handleSaveEditedCollection(idx)}
-                                disabled={busy}
-                                className="ml-auto bg-[#3B0764] hover:bg-[#581C87] text-white text-[11px] font-bold py-1.5 px-3.5 rounded-lg cursor-pointer transition"
-                              >
-                                {busy ? "Saving..." : "Save Changes"}
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="w-full h-28 rounded-xl overflow-hidden bg-[#0D0620] border border-gray-200 flex items-center justify-center">
-                              {col.bannerImage ? (
-                                isVideoUrl(col.bannerImage) ? (
-                                  <video
-                                    src={col.bannerImage}
-                                    muted
-                                    loop
-                                    autoPlay
-                                    playsInline
+                    return (
+                      <div
+                        key={`${col.filterValue}-${col.label}-${idx}`}
+                        className="bg-white rounded-2xl border border-gray-200 p-5 flex flex-col justify-between space-y-4 shadow-2xs"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-12 h-12 rounded-full overflow-hidden bg-[#F3F4F6] border border-gray-200 shrink-0 flex items-center justify-center text-lg">
+                                {col.imagePath ? (
+                                  <img
+                                    src={col.imagePath}
+                                    alt={col.label}
                                     className="w-full h-full object-cover"
                                   />
                                 ) : (
-                                  <img
-                                    src={col.bannerImage}
-                                    alt={`${col.label} banner`}
-                                    className="w-full h-full object-cover"
-                                  />
-                                )
-                              ) : (
-                                <span className="text-xs text-purple-200/80 font-medium">
-                                  No custom banner set yet (1600 × 550 px)
-                                </span>
-                              )}
+                                  col.fallbackIcon || "🎧"
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <h3 className="font-extrabold text-sm text-[#3B0764] truncate">
+                                  {col.label}
+                                </h3>
+                                <p className="text-[11px] text-neutral-500 truncate">
+                                  {col.filterValue}
+                                </p>
+                              </div>
                             </div>
 
-                            <div>
-                              <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                                Collection Page Banner URL (Size: 1600 × 550 px)
-                              </label>
-                              <div className="flex gap-2">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Link
+                                href={`/collections/${colSlug}`}
+                                className="text-[11px] font-bold text-[#581C87] hover:underline px-1"
+                              >
+                                Open →
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditingThis
+                                    ? handleCancelEditCollection()
+                                    : handleStartEditCollection(idx)
+                                }
+                                disabled={busy}
+                                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-purple-50 text-[#3B0764] hover:bg-purple-100 cursor-pointer transition"
+                              >
+                                {isEditingThis ? "Close" : "Edit"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveCollection(idx)}
+                                disabled={busy}
+                                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 cursor-pointer transition"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+
+                          {isEditingThis ? (
+                            <div className="bg-[#F9FAFB] border border-purple-200 rounded-xl p-3.5 space-y-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                    Collection Name
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editColLabel}
+                                    onChange={(e) =>
+                                      setEditColLabel(e.target.value)
+                                    }
+                                    className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                    Filter Value
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editColFilterValue}
+                                    onChange={(e) =>
+                                      setEditColFilterValue(e.target.value)
+                                    }
+                                    className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                    Circle Photo URL (1000 × 1000 px)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editColImagePath}
+                                    onChange={(e) =>
+                                      setEditColImagePath(e.target.value)
+                                    }
+                                    className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                    Emoji
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editColIcon}
+                                    onChange={(e) =>
+                                      setEditColIcon(e.target.value)
+                                    }
+                                    className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                  Page Banner URL (1600 × 550 px)
+                                </label>
                                 <input
                                   type="text"
-                                  placeholder="https://... or /banners/power-banks.jpg"
-                                  value={col.bannerImage || ""}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setCollections((prev) =>
-                                      prev.map((item, i) =>
-                                        i === idx
-                                          ? { ...item, bannerImage: val }
-                                          : item
-                                      )
-                                    );
-                                  }}
-                                  className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#3B0764]"
+                                  value={editColBannerImage}
+                                  onChange={(e) =>
+                                    setEditColBannerImage(e.target.value)
+                                  }
+                                  className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
                                 />
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="bg-white hover:bg-gray-100 border border-gray-300 text-[#3B0764] text-[11px] font-bold py-1.5 px-2.5 rounded-lg cursor-pointer transition">
+                                  Circle (1000×1000)
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={busy}
+                                    onChange={(e) =>
+                                      handleEditCollectionCircleFile(
+                                        e.target.files?.[0]
+                                      )
+                                    }
+                                  />
+                                </label>
+
+                                <label className="bg-white hover:bg-gray-100 border border-gray-300 text-[#581C87] text-[11px] font-bold py-1.5 px-2.5 rounded-lg cursor-pointer transition">
+                                  Banner (1600×550)
+                                  <input
+                                    type="file"
+                                    accept="image/*,video/*"
+                                    className="hidden"
+                                    disabled={busy}
+                                    onChange={(e) =>
+                                      handleEditCollectionBannerFile(
+                                        e.target.files?.[0]
+                                      )
+                                    }
+                                  />
+                                </label>
+
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    handleSaveCollectionBannerUrl(idx)
+                                    handleSaveEditedCollection(idx)
                                   }
                                   disabled={busy}
-                                  className="px-3 py-2 rounded-xl bg-[#3B0764] hover:bg-[#581C87] text-white text-xs font-bold cursor-pointer shrink-0 transition"
+                                  className="ml-auto bg-[#3B0764] hover:bg-[#581C87] text-white text-[11px] font-bold py-1.5 px-3.5 rounded-lg cursor-pointer transition"
                                 >
-                                  Save
+                                  {busy ? "Saving..." : "Save Changes"}
                                 </button>
                               </div>
                             </div>
-                          </>
-                        )}
-                      </div>
+                          ) : (
+                            <>
+                              <div className="w-full h-28 rounded-xl overflow-hidden bg-[#0D0620] border border-gray-200 flex items-center justify-center">
+                                {col.bannerImage ? (
+                                  isVideoUrl(col.bannerImage) ? (
+                                    <video
+                                      src={col.bannerImage}
+                                      muted
+                                      loop
+                                      autoPlay
+                                      playsInline
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <img
+                                      src={col.bannerImage}
+                                      alt={`${col.label} banner`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  )
+                                ) : (
+                                  <span className="text-xs text-purple-200/80 font-medium">
+                                    No custom banner set yet (1600 × 550 px)
+                                  </span>
+                                )}
+                              </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <label className="bg-[#581C87] hover:bg-[#3B0764] text-white text-[11px] font-bold py-2.5 px-3 rounded-xl text-center cursor-pointer transition">
-                          Banner (1600×550)
-                          <input
-                            type="file"
-                            accept="image/*,video/*"
-                            className="hidden"
-                            disabled={busy}
-                            onChange={(e) =>
-                              handleCollectionBannerUpload(
-                                idx,
-                                e.target.files?.[0]
-                              )
-                            }
-                          />
-                        </label>
+                              <div>
+                                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                  Collection Page Banner URL (Size: 1600 × 550
+                                  px)
+                                </label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    placeholder="https://... or /banners/power-banks.jpg"
+                                    value={col.bannerImage || ""}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setCollections((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx
+                                            ? { ...item, bannerImage: val }
+                                            : item
+                                        )
+                                      );
+                                    }}
+                                    className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#3B0764]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleSaveCollectionBannerUrl(idx)
+                                    }
+                                    disabled={busy}
+                                    className="px-3 py-2 rounded-xl bg-[#3B0764] hover:bg-[#581C87] text-white text-xs font-bold cursor-pointer shrink-0 transition"
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </div>
 
-                        <label className="bg-gray-100 hover:bg-gray-200 text-[#3B0764] text-[11px] font-bold py-2.5 px-3 rounded-xl text-center cursor-pointer transition">
-                          Circle (1000×1000)
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            disabled={busy}
-                            onChange={(e) =>
-                              handleCollectionUpload(idx, e.target.files?.[0])
-                            }
-                          />
-                        </label>
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <label className="bg-[#581C87] hover:bg-[#3B0764] text-white text-[11px] font-bold py-2.5 px-3 rounded-xl text-center cursor-pointer transition">
+                            Banner (1600×550)
+                            <input
+                              type="file"
+                              accept="image/*,video/*"
+                              className="hidden"
+                              disabled={busy}
+                              onChange={(e) =>
+                                handleCollectionBannerUpload(
+                                  idx,
+                                  e.target.files?.[0]
+                                )
+                              }
+                            />
+                          </label>
+
+                          <label className="bg-gray-100 hover:bg-gray-200 text-[#3B0764] text-[11px] font-bold py-2.5 px-3 rounded-xl text-center cursor-pointer transition">
+                            Circle (1000×1000)
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={busy}
+                              onChange={(e) =>
+                                handleCollectionUpload(idx, e.target.files?.[0])
+                              }
+                            />
+                          </label>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -5577,7 +5900,7 @@ export default function GlowMoreAdminPage() {
             </div>
           )}
 
-          {/* TAB 8: ORDERS (FULL CUSTOMER + PRODUCT DETAILS & DELIVERED REMOVAL) */}
+          {/* TAB 8: ORDERS */}
           {tab === "orders" && (
             <div className="space-y-4">
               {orders.length > 0 && (
@@ -5619,7 +5942,6 @@ export default function GlowMoreAdminPage() {
                 </div>
               )}
 
-              {/* Filter Tabs */}
               {orders.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-gray-200 rounded-2xl px-4 py-3 shadow-2xs">
                   <div className="flex flex-wrap gap-1.5">
@@ -5697,7 +6019,6 @@ export default function GlowMoreAdminPage() {
                                   : "hover:bg-purple-50/30"
                               }`}
                             >
-                              {/* ORDER ID & DATE */}
                               <td className="p-4 whitespace-nowrap space-y-1.5">
                                 <span className="inline-block px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-200 font-black text-[#3B0764]">
                                   #{o.id}
@@ -5720,7 +6041,6 @@ export default function GlowMoreAdminPage() {
                                 </div>
                               </td>
 
-                              {/* PRODUCT WITH IMAGE, COLOR, QTY & UNIT PRICE */}
                               <td className="p-4 text-xs sm:text-sm text-neutral-800">
                                 <div className="flex items-start gap-3.5 min-w-[230px]">
                                   <div className="w-16 h-16 rounded-2xl bg-white border border-gray-200 shadow-2xs shrink-0 overflow-hidden flex items-center justify-center text-2xl">
@@ -5771,7 +6091,6 @@ export default function GlowMoreAdminPage() {
                                 </div>
                               </td>
 
-                              {/* COMPLETE CUSTOMER DETAILS */}
                               <td className="p-4 min-w-[260px]">
                                 <div className="bg-[#F9FAFB] border border-gray-200 rounded-xl p-3 space-y-1.5 text-xs">
                                   <div className="flex items-center justify-between gap-2">
@@ -5820,7 +6139,6 @@ export default function GlowMoreAdminPage() {
                                 </div>
                               </td>
 
-                              {/* TOTAL & PAYMENT */}
                               <td className="p-4 whitespace-nowrap space-y-1">
                                 <div className="font-black text-[#3B0764] text-sm">
                                   Rs. {(o.unitPrice * o.qty).toLocaleString()}
@@ -5837,7 +6155,6 @@ export default function GlowMoreAdminPage() {
                                 </button>
                               </td>
 
-                              {/* STATUS DROPDOWN + DELIVERED REMOVE BUTTON */}
                               <td className="p-4 whitespace-nowrap">
                                 <div className="flex flex-col gap-2">
                                   <select
@@ -5926,7 +6243,6 @@ export default function GlowMoreAdminPage() {
                     </button>
                   </div>
 
-                  {/* Product Card */}
                   <div className="bg-[#F9FAFB] border border-gray-200 rounded-2xl p-4 flex items-center gap-4">
                     <div className="w-20 h-20 rounded-2xl bg-white border border-gray-200 shrink-0 overflow-hidden flex items-center justify-center text-3xl">
                       {thumbUrl ? (
@@ -5957,7 +6273,6 @@ export default function GlowMoreAdminPage() {
                     </div>
                   </div>
 
-                  {/* Customer Info Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="bg-purple-50/60 border border-purple-100 rounded-xl p-3">
                       <div className="text-[10px] font-extrabold uppercase text-gray-500">
@@ -6017,7 +6332,6 @@ export default function GlowMoreAdminPage() {
                     )}
                   </div>
 
-                  {/* Modal Footer Actions */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100">
                     <button
                       type="button"

@@ -17,6 +17,7 @@ import {
   normalizeFanZScreens,
   FanZScreenSlot,
   MID_BANNER_STORAGE_KEY,
+  MID_BANNER_ENABLED_STORAGE_KEY,
   FANZ_VIDEOS_STORAGE_KEY,
 } from "@/data/storeConfig";
 import Navbar from "@/components/Navbar";
@@ -50,6 +51,16 @@ function isVideoUrl(url?: string | null): boolean {
   return /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(url);
 }
 
+function readMidBannerEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = localStorage.getItem(MID_BANNER_ENABLED_STORAGE_KEY);
+    return raw !== "false";
+  } catch {
+    return true;
+  }
+}
+
 export default function GlowMoreHomePage() {
   const router = useRouter();
 
@@ -59,6 +70,7 @@ export default function GlowMoreHomePage() {
     "Stylish. Durable. Always with You."
   );
 
+  const [midBannerEnabled, setMidBannerEnabled] = useState<boolean>(true);
   const [midBannerImage, setMidBannerImage] = useState<string>("/mid-banner.png");
   const [midBannerFailed, setMidBannerFailed] = useState<boolean>(false);
   const [fanzScreens, setFanzScreens] = useState<FanZScreenSlot[]>([]);
@@ -163,6 +175,18 @@ export default function GlowMoreHomePage() {
         setFanzScreens(remote.fanzScreens);
       }
 
+      const enabledNow =
+        typeof remote.midBannerEnabled === "boolean"
+          ? remote.midBannerEnabled
+          : readMidBannerEnabled();
+      setMidBannerEnabled(enabledNow);
+
+      if (!enabledNow) {
+        setMidBannerImage("");
+        setMidBannerFailed(false);
+        return;
+      }
+
       if (remote.midBannerImage && remote.midBannerImage.trim()) {
         setMidBannerImage(
           resolveMediaUrl(remote.midBannerImage.trim(), "/mid-banner.png")
@@ -218,6 +242,9 @@ export default function GlowMoreHomePage() {
   }, []);
 
   useEffect(() => {
+    const enabledInitial = readMidBannerEnabled();
+    setMidBannerEnabled(enabledInitial);
+
     // 1. Fast paint from localStorage cache if available
     const cached = getCachedStoreData();
     if (cached) {
@@ -232,10 +259,16 @@ export default function GlowMoreHomePage() {
       if (Array.isArray(cached.products) && cached.products.length > 0) {
         setProducts(cached.products);
       }
-      if (cached.midBannerImage && cached.midBannerImage.trim()) {
+      if (
+        enabledInitial &&
+        cached.midBannerImage &&
+        cached.midBannerImage.trim()
+      ) {
         setMidBannerImage(
           resolveMediaUrl(cached.midBannerImage.trim(), "/mid-banner.png")
         );
+      } else if (!enabledInitial) {
+        setMidBannerImage("");
       }
       if (Array.isArray(cached.fanzScreens) && cached.fanzScreens.length > 0) {
         setFanzScreens(cached.fanzScreens);
@@ -244,7 +277,7 @@ export default function GlowMoreHomePage() {
 
     try {
       const savedMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
-      if (savedMid && savedMid.trim()) {
+      if (enabledInitial && savedMid && savedMid.trim()) {
         setMidBannerImage(resolveMediaUrl(savedMid.trim(), "/mid-banner.png"));
         setMidBannerFailed(false);
       }
@@ -264,6 +297,13 @@ export default function GlowMoreHomePage() {
 
     // 3. Listen for same-tab & cross-tab updates
     const handleMidBannerLocalUpdate = () => {
+      const enabled = readMidBannerEnabled();
+      setMidBannerEnabled(enabled);
+      if (!enabled) {
+        setMidBannerImage("");
+        setMidBannerFailed(false);
+        return;
+      }
       try {
         const latestMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
         if (latestMid && latestMid.trim()) {
@@ -271,6 +311,8 @@ export default function GlowMoreHomePage() {
             resolveMediaUrl(latestMid.trim(), "/mid-banner.png")
           );
           setMidBannerFailed(false);
+        } else {
+          setMidBannerImage("/mid-banner.png");
         }
       } catch {
         // ignore
@@ -288,15 +330,17 @@ export default function GlowMoreHomePage() {
       }
     };
 
+    const handleStorageEvent = () => {
+      handleMidBannerLocalUpdate();
+      handleFanZLocalUpdate();
+    };
+
     window.addEventListener(
       "growmore-mid-banner-updated",
       handleMidBannerLocalUpdate
     );
     window.addEventListener("growmore-fanz-updated", handleFanZLocalUpdate);
-    window.addEventListener("storage", () => {
-      handleMidBannerLocalUpdate();
-      handleFanZLocalUpdate();
-    });
+    window.addEventListener("storage", handleStorageEvent);
 
     if (!supabase) {
       return () => {
@@ -308,6 +352,7 @@ export default function GlowMoreHomePage() {
           "growmore-fanz-updated",
           handleFanZLocalUpdate
         );
+        window.removeEventListener("storage", handleStorageEvent);
       };
     }
 
@@ -346,6 +391,7 @@ export default function GlowMoreHomePage() {
         "growmore-fanz-updated",
         handleFanZLocalUpdate
       );
+      window.removeEventListener("storage", handleStorageEvent);
       client.removeChannel(channel);
     };
   }, [syncStorefrontFromSupabase]);
@@ -516,57 +562,59 @@ export default function GlowMoreHomePage() {
           onSelectCollection={handleSelectCollection}
         />
 
-        <section aria-label="Featured Store Banner" className="w-full">
-          <Link
-            href="/collections/all"
-            style={{
-              background:
-                "linear-gradient(125deg, #090D16 0%, #111827 50%, #090D16 100%)",
-            }}
-            className="group relative flex items-center justify-center w-full rounded-2xl overflow-hidden border border-slate-700/80 hover:border-[#38BDF8] shadow-[0_14px_36px_rgba(0,0,0,0.5)] transition-all duration-300"
-          >
-            {midBannerImage && !midBannerFailed ? (
-              isVideoUrl(midBannerImage) ? (
-                <video
-                  src={midBannerImage}
-                  muted
-                  loop
-                  autoPlay
-                  playsInline
-                  onError={() => setMidBannerFailed(true)}
-                  className="w-full max-h-[200px] sm:max-h-[280px] lg:max-h-[340px] object-contain block group-hover:scale-[1.01] transition-transform duration-500"
-                />
+        {midBannerEnabled && (
+          <section aria-label="Featured Store Banner" className="w-full">
+            <Link
+              href="/collections/all"
+              style={{
+                background:
+                  "linear-gradient(125deg, #090D16 0%, #111827 50%, #090D16 100%)",
+              }}
+              className="group relative flex items-center justify-center w-full rounded-2xl overflow-hidden border border-slate-700/80 hover:border-[#38BDF8] shadow-[0_14px_36px_rgba(0,0,0,0.5)] transition-all duration-300"
+            >
+              {midBannerImage && !midBannerFailed ? (
+                isVideoUrl(midBannerImage) ? (
+                  <video
+                    src={midBannerImage}
+                    muted
+                    loop
+                    autoPlay
+                    playsInline
+                    onError={() => setMidBannerFailed(true)}
+                    className="w-full max-h-[200px] sm:max-h-[280px] lg:max-h-[340px] object-contain block group-hover:scale-[1.01] transition-transform duration-500"
+                  />
+                ) : (
+                  <img
+                    src={midBannerImage}
+                    alt="GlowMore Audio & Accessories Special Offers"
+                    onError={() => setMidBannerFailed(true)}
+                    className="w-full max-h-[200px] sm:max-h-[280px] lg:max-h-[340px] object-contain block group-hover:scale-[1.01] transition-transform duration-500"
+                  />
+                )
               ) : (
-                <img
-                  src={midBannerImage}
-                  alt="GlowMore Audio & Accessories Special Offers"
-                  onError={() => setMidBannerFailed(true)}
-                  className="w-full max-h-[200px] sm:max-h-[280px] lg:max-h-[340px] object-contain block group-hover:scale-[1.01] transition-transform duration-500"
-                />
-              )
-            ) : (
-              <div className="w-full min-h-[220px] sm:min-h-[280px] lg:min-h-[320px] px-6 sm:px-14 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-                <div className="space-y-3 max-w-2xl">
-                  <span className="inline-block text-xs font-extrabold uppercase tracking-wider px-3.5 py-1.5 rounded-full bg-white/10 text-[#38BDF8] border border-[#38BDF8]/30">
-                    GLOWMORE AUDIO &amp; ACCESSORIES
-                  </span>
-                  <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight leading-tight">
-                    Next-Gen Wireless Sound &amp; Fast Charging Gear
-                  </h2>
-                  <p className="text-xs sm:text-base text-slate-200/90">
-                    Free Delivery Across Pakistan on Orders Above Rs. 2,500 •
-                    Cash on Delivery Available
-                  </p>
-                </div>
+                <div className="w-full min-h-[220px] sm:min-h-[280px] lg:min-h-[320px] px-6 sm:px-14 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                  <div className="space-y-3 max-w-2xl">
+                    <span className="inline-block text-xs font-extrabold uppercase tracking-wider px-3.5 py-1.5 rounded-full bg-white/10 text-[#38BDF8] border border-[#38BDF8]/30">
+                      GLOWMORE AUDIO &amp; ACCESSORIES
+                    </span>
+                    <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight leading-tight">
+                      Next-Gen Wireless Sound &amp; Fast Charging Gear
+                    </h2>
+                    <p className="text-xs sm:text-base text-slate-200/90">
+                      Free Delivery Across Pakistan on Orders Above Rs. 2,500 •
+                      Cash on Delivery Available
+                    </p>
+                  </div>
 
-                <span className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-white text-[#131A2C] group-hover:bg-[#38BDF8] group-hover:text-slate-950 text-xs sm:text-base font-extrabold shadow-xl transition shrink-0">
-                  <span>Shop Now</span>
-                  <span>→</span>
-                </span>
-              </div>
-            )}
-          </Link>
-        </section>
+                  <span className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-white text-[#131A2C] group-hover:bg-[#38BDF8] group-hover:text-slate-950 text-xs sm:text-base font-extrabold shadow-xl transition shrink-0">
+                    <span>Shop Now</span>
+                    <span>→</span>
+                  </span>
+                </div>
+              )}
+            </Link>
+          </section>
+        )}
 
         <ProductGrid
           products={filteredProducts}

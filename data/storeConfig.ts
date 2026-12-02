@@ -20,7 +20,31 @@ export const R2_PUBLIC_BASE_URL =
 
 export const STORE_CACHE_STORAGE_KEY = "growmore_store_cache_v1";
 export const MID_BANNER_STORAGE_KEY = "growmore_mid_banner_v1";
+export const MID_BANNER_ENABLED_STORAGE_KEY = "growmore_mid_banner_enabled_v1";
 export const FANZ_VIDEOS_STORAGE_KEY = "growmore_fanz_videos_v1";
+
+export function isMidBannerEnabledLocal(defaultValue = true): boolean {
+  if (typeof window === "undefined") return defaultValue;
+  try {
+    const raw = localStorage.getItem(MID_BANNER_ENABLED_STORAGE_KEY);
+    if (raw === null) return defaultValue;
+    return raw !== "false";
+  } catch {
+    return defaultValue;
+  }
+}
+
+export function setMidBannerEnabledLocal(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(
+      MID_BANNER_ENABLED_STORAGE_KEY,
+      enabled ? "true" : "false"
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function safeJsonParse(raw: string): unknown {
   try {
@@ -211,6 +235,7 @@ export interface StoreBannerConfig {
 export interface StoreData {
   banner: StoreBannerConfig;
   midBannerImage: string;
+  midBannerEnabled?: boolean;
   fanzScreens: FanZScreenSlot[];
   collections: CollectionItem[];
   products: StoreProduct[];
@@ -229,6 +254,7 @@ export const DEFAULT_STORE_DATA: StoreData = {
     bannerSubtitle: "Crystal Clear Sound • Fast Charging • Official Warranty",
   },
   midBannerImage: "/mid-banner.png",
+  midBannerEnabled: true,
   fanzScreens: [],
   collections: COLLECTIONS,
   products: PRODUCTS,
@@ -238,18 +264,24 @@ export const DEFAULT_STORE_DATA: StoreData = {
 export function saveCachedStoreData(data: CachedStoreSnapshot): void {
   if (typeof window === "undefined") return;
   try {
+    const enabled = isMidBannerEnabledLocal(true);
+    const cleanMidBanner =
+      enabled && data.midBannerImage ? data.midBannerImage.trim() : "";
+
     localStorage.setItem(
       STORE_CACHE_STORAGE_KEY,
       JSON.stringify({
         banner: data.banner,
-        midBannerImage: data.midBannerImage,
+        midBannerImage: cleanMidBanner,
         fanzScreens: data.fanzScreens,
         collections: data.collections,
         products: data.products,
       })
     );
-    if (data.midBannerImage && data.midBannerImage.trim()) {
-      localStorage.setItem(MID_BANNER_STORAGE_KEY, data.midBannerImage.trim());
+    if (cleanMidBanner) {
+      localStorage.setItem(MID_BANNER_STORAGE_KEY, cleanMidBanner);
+    } else if (!enabled) {
+      localStorage.removeItem(MID_BANNER_STORAGE_KEY);
     }
     if (Array.isArray(data.fanzScreens)) {
       localStorage.setItem(
@@ -277,13 +309,17 @@ export function getCachedStoreData(): CachedStoreSnapshot | null {
       Array.isArray(obj.collections) &&
       Array.isArray(obj.products)
     ) {
-      let cachedMid =
-        typeof obj.midBannerImage === "string" && obj.midBannerImage.trim()
-          ? obj.midBannerImage.trim()
-          : "";
-      if (!cachedMid) {
-        const legacyMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
-        cachedMid = legacyMid?.trim() || DEFAULT_STORE_DATA.midBannerImage;
+      const enabled = isMidBannerEnabledLocal(true);
+      let cachedMid = "";
+      if (enabled) {
+        cachedMid =
+          typeof obj.midBannerImage === "string" && obj.midBannerImage.trim()
+            ? obj.midBannerImage.trim()
+            : "";
+        if (!cachedMid) {
+          const legacyMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
+          cachedMid = legacyMid?.trim() || DEFAULT_STORE_DATA.midBannerImage;
+        }
       }
 
       let cachedFanZ = normalizeFanZScreens(obj.fanzScreens);
@@ -308,13 +344,16 @@ export function getCachedStoreData(): CachedStoreSnapshot | null {
 
 export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
   const cached = getCachedStoreData();
+  const localEnabled = isMidBannerEnabledLocal(true);
 
   if (!isSupabaseConfigured || !supabase) {
     return {
       ...DEFAULT_STORE_DATA,
       banner: cached?.banner || DEFAULT_STORE_DATA.banner,
-      midBannerImage:
-        cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage,
+      midBannerImage: localEnabled
+        ? cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage
+        : "",
+      midBannerEnabled: localEnabled,
       fanzScreens: cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens,
       collections:
         cached?.collections && cached.collections.length > 0
@@ -351,6 +390,7 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
       banner_title?: string | null;
       banner_subtitle?: string | null;
       mid_banner_image?: string | null;
+      mid_banner_enabled?: boolean | null;
       fanz_screens?: unknown;
     } | null;
 
@@ -371,13 +411,22 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
         }
       : cached?.banner || DEFAULT_STORE_DATA.banner;
 
-    const midBannerImage: string =
+    const isMidBannerEnabled =
+      typeof settingsRow?.mid_banner_enabled === "boolean"
+        ? settingsRow.mid_banner_enabled
+        : localEnabled;
+
+    setMidBannerEnabledLocal(isMidBannerEnabled);
+
+    const rawMidUrl =
       settingsRow?.mid_banner_image && settingsRow.mid_banner_image.trim()
         ? resolveMediaUrl(
             settingsRow.mid_banner_image.trim(),
             DEFAULT_STORE_DATA.midBannerImage
           )
         : cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage;
+
+    const midBannerImage: string = isMidBannerEnabled ? rawMidUrl : "";
 
     const remoteFanZ = normalizeFanZScreens(settingsRow?.fanz_screens);
     const fanzScreens: FanZScreenSlot[] =
@@ -484,6 +533,7 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
     return {
       banner,
       midBannerImage,
+      midBannerEnabled: isMidBannerEnabled,
       fanzScreens,
       collections,
       products,
@@ -494,8 +544,10 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
     return {
       ...DEFAULT_STORE_DATA,
       banner: cached?.banner || DEFAULT_STORE_DATA.banner,
-      midBannerImage:
-        cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage,
+      midBannerImage: localEnabled
+        ? cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage
+        : "",
+      midBannerEnabled: localEnabled,
       fanzScreens: cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens,
       collections:
         cached?.collections && cached.collections.length > 0
