@@ -227,34 +227,21 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
       if (!supabase) return;
 
       try {
-        const { data: newsRows, error: newsErr } = await supabase
-          .from("latest_news")
-          .select("*")
-          .order("sort_order", { ascending: true });
+        const { data: settingRow, error: settingErr } = await supabase
+          .from("site_settings")
+          .select("value")
+          .eq("key", "latest_news")
+          .maybeSingle();
 
-        if (!newsErr && Array.isArray(newsRows) && newsRows.length > 0) {
-          const normalized = normalizeArticles(newsRows);
-          if (normalized.length > 0 && isMounted) {
-            setArticles(normalized);
-            setRetryCountByKey({});
-          }
-        } else {
-          const { data: settingRow } = await supabase
-            .from("site_settings")
-            .select("value")
-            .eq("key", "latest_news")
-            .maybeSingle();
-
-          if (settingRow && typeof settingRow.value === "string") {
-            try {
-              const parsed = normalizeArticles(JSON.parse(settingRow.value));
-              if (parsed.length > 0 && isMounted) {
-                setArticles(parsed);
-                setRetryCountByKey({});
-              }
-            } catch {
-              // ignore parse error
+        if (!settingErr && settingRow && typeof settingRow.value === "string") {
+          try {
+            const parsed = normalizeArticles(JSON.parse(settingRow.value));
+            if (parsed.length > 0 && isMounted) {
+              setArticles(parsed);
+              setRetryCountByKey({});
             }
+          } catch {
+            // ignore parse error
           }
         }
 
@@ -296,13 +283,6 @@ export default function LatestNewsSlider({ products = [] }: LatestNewsSliderProp
     if (supabase) {
       channel = supabase
         .channel("latest-news-mobile-supabase")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "latest_news" },
-          () => {
-            void syncFromSupabase();
-          }
-        )
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "products" },

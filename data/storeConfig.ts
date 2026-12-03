@@ -100,7 +100,7 @@ function normalizeSingleMediaUrl(raw?: string | null): string {
 
 export function resolveMediaUrl(
   url?: string | null,
-  fallback = "/banner.png"
+  fallback = ""
 ): string {
   const list = extractMediaUrlsFromValue(url);
   const first = list[0] ? normalizeSingleMediaUrl(list[0]) : "";
@@ -253,7 +253,7 @@ export const DEFAULT_STORE_DATA: StoreData = {
     bannerTitle: "GROW MORE AUDIO & ACCESSORIES",
     bannerSubtitle: "Crystal Clear Sound • Fast Charging • Official Warranty",
   },
-  midBannerImage: "/mid-banner.png",
+  midBannerImage: "",
   midBannerEnabled: true,
   fanzScreens: [],
   collections: COLLECTIONS,
@@ -318,7 +318,7 @@ export function getCachedStoreData(): CachedStoreSnapshot | null {
             : "";
         if (!cachedMid) {
           const legacyMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
-          cachedMid = legacyMid?.trim() || DEFAULT_STORE_DATA.midBannerImage;
+          cachedMid = legacyMid?.trim() || "";
         }
       }
 
@@ -351,7 +351,7 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
       ...DEFAULT_STORE_DATA,
       banner: cached?.banner || DEFAULT_STORE_DATA.banner,
       midBannerImage: localEnabled
-        ? cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage
+        ? cached?.midBannerImage || ""
         : "",
       midBannerEnabled: localEnabled,
       fanzScreens: cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens,
@@ -374,10 +374,7 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
           .select("*")
           .eq("id", "main")
           .maybeSingle(),
-        supabase
-          .from("collections")
-          .select("*")
-          .order("sort_order", { ascending: true }),
+        supabase.from("collections").select("*"),
         supabase.from("products").select("*").order("id", { ascending: true }),
         supabase
           .from("orders")
@@ -420,11 +417,8 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
 
     const rawMidUrl =
       settingsRow?.mid_banner_image && settingsRow.mid_banner_image.trim()
-        ? resolveMediaUrl(
-            settingsRow.mid_banner_image.trim(),
-            DEFAULT_STORE_DATA.midBannerImage
-          )
-        : cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage;
+        ? resolveMediaUrl(settingsRow.mid_banner_image.trim(), "")
+        : cached?.midBannerImage || "";
 
     const midBannerImage: string = isMidBannerEnabled ? rawMidUrl : "";
 
@@ -545,7 +539,7 @@ export async function fetchStoreDataFromSupabase(): Promise<StoreData> {
       ...DEFAULT_STORE_DATA,
       banner: cached?.banner || DEFAULT_STORE_DATA.banner,
       midBannerImage: localEnabled
-        ? cached?.midBannerImage || DEFAULT_STORE_DATA.midBannerImage
+        ? cached?.midBannerImage || ""
         : "",
       midBannerEnabled: localEnabled,
       fanzScreens: cached?.fanzScreens || DEFAULT_STORE_DATA.fanzScreens,

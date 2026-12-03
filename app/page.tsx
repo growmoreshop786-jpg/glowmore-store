@@ -71,7 +71,7 @@ export default function GlowMoreHomePage() {
   );
 
   const [midBannerEnabled, setMidBannerEnabled] = useState<boolean>(true);
-  const [midBannerImage, setMidBannerImage] = useState<string>("/mid-banner.png");
+  const [midBannerImage, setMidBannerImage] = useState<string>("");
   const [midBannerFailed, setMidBannerFailed] = useState<boolean>(false);
   const [fanzScreens, setFanzScreens] = useState<FanZScreenSlot[]>([]);
 
@@ -189,7 +189,7 @@ export default function GlowMoreHomePage() {
 
       if (remote.midBannerImage && remote.midBannerImage.trim()) {
         setMidBannerImage(
-          resolveMediaUrl(remote.midBannerImage.trim(), "/mid-banner.png")
+          resolveMediaUrl(remote.midBannerImage.trim(), "")
         );
         setMidBannerFailed(false);
       } else if (supabase) {
@@ -207,7 +207,7 @@ export default function GlowMoreHomePage() {
         if (typedRow?.mid_banner_image && typedRow.mid_banner_image.trim()) {
           const resolvedMid = resolveMediaUrl(
             typedRow.mid_banner_image.trim(),
-            "/mid-banner.png"
+            ""
           );
           setMidBannerImage(resolvedMid);
           setMidBannerFailed(false);
@@ -265,7 +265,7 @@ export default function GlowMoreHomePage() {
         cached.midBannerImage.trim()
       ) {
         setMidBannerImage(
-          resolveMediaUrl(cached.midBannerImage.trim(), "/mid-banner.png")
+          resolveMediaUrl(cached.midBannerImage.trim(), "")
         );
       } else if (!enabledInitial) {
         setMidBannerImage("");
@@ -278,7 +278,7 @@ export default function GlowMoreHomePage() {
     try {
       const savedMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
       if (enabledInitial && savedMid && savedMid.trim()) {
-        setMidBannerImage(resolveMediaUrl(savedMid.trim(), "/mid-banner.png"));
+        setMidBannerImage(resolveMediaUrl(savedMid.trim(), ""));
         setMidBannerFailed(false);
       }
       const savedFanZ = localStorage.getItem(FANZ_VIDEOS_STORAGE_KEY);
@@ -308,11 +308,11 @@ export default function GlowMoreHomePage() {
         const latestMid = localStorage.getItem(MID_BANNER_STORAGE_KEY);
         if (latestMid && latestMid.trim()) {
           setMidBannerImage(
-            resolveMediaUrl(latestMid.trim(), "/mid-banner.png")
+            resolveMediaUrl(latestMid.trim(), "")
           );
           setMidBannerFailed(false);
         } else {
-          setMidBannerImage("/mid-banner.png");
+          setMidBannerImage("");
         }
       } catch {
         // ignore
