@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 
 const NEWSLETTER_STORAGE_KEY = "glowmore_newsletter_subscribers_v1";
 const APP_CONFIG_STORAGE_KEY = "glowmore_app_download_config_v1";
-const DEFAULT_APP_URL = "https://www.glowmore.pk";
+const DEFAULT_APP_URL = "https://www.growmore.pk";
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -118,7 +118,10 @@ export default function StoreFooter() {
       void loadFooterSettings();
     };
 
-    window.addEventListener("growmore-app-config-updated", handleStorageOrCustomEvent);
+    window.addEventListener(
+      "growmore-app-config-updated",
+      handleStorageOrCustomEvent
+    );
     window.addEventListener("storage", handleStorageOrCustomEvent);
 
     let siteChannel:
@@ -222,8 +225,8 @@ export default function StoreFooter() {
     setNewsletterStatus("success");
     setNewsletterMsg(
       alreadyLocal
-        ? "You're already subscribed! You'll keep receiving GlowMore updates and offers."
-        : "Subscribed! You'll receive the latest GlowMore updates and exclusive offers."
+        ? "You're already subscribed! You'll keep receiving GrowMore updates and offers."
+        : "Subscribed! You'll receive the latest GrowMore updates and exclusive offers."
     );
     setNewsletterEmail("");
   };
@@ -243,12 +246,12 @@ export default function StoreFooter() {
     >
       <div className="max-w-7xl mx-auto">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-8 pb-8 border-b border-slate-800">
-          {/* 1. GlowMore Brand & Social Icons */}
+          {/* 1. GrowMore Brand & Social Icons */}
           <div className="lg:col-span-3 space-y-3.5">
             <a href="#hero-section" className="inline-block space-y-1.5">
               <img
                 src="/website_logo.png"
-                alt="GLOWMORE AUDIO & ACCESSORIES"
+                alt="GROWMORE AUDIO & ACCESSORIES"
                 className="h-12 sm:h-16 w-auto object-contain"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
@@ -257,7 +260,7 @@ export default function StoreFooter() {
                 }}
               />
               <div className="hidden font-black text-xl leading-none tracking-tight text-white">
-                GLOW<span className="text-[#38BDF8]">MORE</span>
+                GROW<span className="text-[#38BDF8]">MORE</span>
               </div>
               <div className="text-[11px] text-slate-400">
                 Smart Accessories. Better Life.
@@ -406,9 +409,9 @@ export default function StoreFooter() {
             </div>
           </div>
 
-          {/* 3. Get the GlowMore App (Larger QR Code + Direct Link) */}
+          {/* 3. Get the GrowMore App (Larger QR Code + Direct Link) */}
           <div className="lg:col-span-3">
-            <h4 className="font-bold text-xs text-white">Get the GlowMore App</h4>
+            <h4 className="font-bold text-xs text-white">Get the GrowMore App</h4>
             <p className="text-[11px] text-slate-400 mt-0.5 mb-3">
               Scan the QR code or tap the link below to open or download our app.
             </p>
@@ -417,7 +420,7 @@ export default function StoreFooter() {
               <div className="bg-white p-2 rounded-xl shrink-0 shadow-sm">
                 <img
                   src={qrImageSrc}
-                  alt="Scan QR code to open GlowMore App"
+                  alt="Scan QR code to open GrowMore App"
                   className="w-28 h-28 sm:w-32 sm:h-32 object-contain block"
                 />
               </div>
@@ -511,7 +514,7 @@ export default function StoreFooter() {
 
         {/* Bottom Copyright Row */}
         <div className="pt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400">
-          <span>© 2026 GlowMore. All rights reserved.</span>
+          <span>© 2026 GrowMore. All rights reserved.</span>
           <span>
             Made with <span className="text-[#38BDF8]">♥</span> for Tech Lovers
           </span>

@@ -29,17 +29,17 @@ const ADMIN_PASSCODE = "basir369";
 const COLLECTION_BANNERS_STORAGE_KEY = "growmore_collection_banners_v1";
 const SALE_CAMPAIGN_STORAGE_KEY = "growmore_sale_campaign_v1";
 const LATEST_NEWS_STORAGE_KEY = "growmore_latest_news_v1";
-const NEWSLETTER_STORAGE_KEY = "glowmore_newsletter_subscribers_v1";
-export const APP_CONFIG_STORAGE_KEY = "glowmore_app_download_config_v1";
+const NEWSLETTER_STORAGE_KEY = "growmore_newsletter_subscribers_v1";
+export const APP_CONFIG_STORAGE_KEY = "growmore_app_download_config_v1";
 export const MID_BANNER_ENABLED_STORAGE_KEY = "growmore_mid_banner_enabled_v1";
 
-export interface GlowMoreAppConfig {
+export interface GrowMoreAppConfig {
   downloadUrl: string;
   version: string;
   installNote: string;
 }
 
-const DEFAULT_APP_CONFIG: GlowMoreAppConfig = {
+const DEFAULT_APP_CONFIG: GrowMoreAppConfig = {
   downloadUrl: "",
   version: "v1.0.0",
   installNote:
@@ -627,7 +627,7 @@ function playNewOrderChime() {
   }
 }
 
-export default function GlowMoreAdminPage() {
+export default function GrowMoreAdminPage() {
   const [unlocked, setUnlocked] = useState(false);
   const [passInput, setPassInput] = useState("");
   const [showPasscode, setShowPasscode] = useState(false);
@@ -652,7 +652,7 @@ export default function GlowMoreAdminPage() {
 
   // App Download & QR Code Config State
   const [appConfig, setAppConfig] =
-    useState<GlowMoreAppConfig>(DEFAULT_APP_CONFIG);
+    useState<GrowMoreAppConfig>(DEFAULT_APP_CONFIG);
 
   // Store state (supports single or multiple hero banners)
   const [bannerImage, setBannerImage] = useState("/banner.png");
@@ -707,7 +707,7 @@ export default function GlowMoreAdminPage() {
   const [saleCampaign, setSaleCampaign] =
     useState<SaleCampaignConfig>(DEFAULT_SALE_CAMPAIGN);
 
-  // 4 #GlowMoreFanZ Screen Slots
+  // 4 #GrowMoreFanZ Screen Slots
   const [fanzScreens, setFanzScreens] =
     useState<FanZScreenSlot[]>(DEFAULT_FANZ_SCREENS);
 
@@ -768,7 +768,7 @@ export default function GlowMoreAdminPage() {
     try {
       const raw = localStorage.getItem(APP_CONFIG_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<GlowMoreAppConfig>;
+        const parsed = JSON.parse(raw) as Partial<GrowMoreAppConfig>;
         setAppConfig({
           downloadUrl:
             typeof parsed.downloadUrl === "string" ? parsed.downloadUrl : "",
@@ -805,7 +805,7 @@ export default function GlowMoreAdminPage() {
 
   const handleSaveAppConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned: GlowMoreAppConfig = {
+    const cleaned: GrowMoreAppConfig = {
       downloadUrl: appConfig.downloadUrl.trim(),
       version: appConfig.version.trim() || "v1.0.0",
       installNote:
@@ -1379,7 +1379,7 @@ export default function GlowMoreAdminPage() {
       image: newsImage.trim(),
       summary:
         newsSummary.trim() ||
-        "GlowMore Audio & Accessories ki taraf se latest guide aur update.",
+        "GrowMore Audio & Accessories ki taraf se latest guide aur update.",
       points:
         parsedPoints.length > 0
           ? parsedPoints
@@ -1627,7 +1627,7 @@ export default function GlowMoreAdminPage() {
       caption:
         slot.caption.trim() ||
         DEFAULT_FANZ_SCREENS[idx]?.caption ||
-        "GlowMore FanZ",
+        "GrowMore FanZ",
       productId: slot.productId ?? null,
     }));
 
@@ -1665,7 +1665,7 @@ export default function GlowMoreAdminPage() {
 
     const activeVideoCount = cleaned.filter((s) => Boolean(s.videoUrl)).length;
     notify(
-      `#GlowMoreFanZ 4 screens Supabase + Mobile/Laptop cache mein save ho gayin (${activeVideoCount}/4 videos active)!`
+      `#GrowMoreFanZ 4 screens Supabase + Mobile/Laptop cache mein save ho gayin (${activeVideoCount}/4 videos active)!`
     );
   };
 
@@ -1994,7 +1994,7 @@ export default function GlowMoreAdminPage() {
     const client = supabase;
 
     const channel = client
-      .channel("glowmore-admin-realtime-feed")
+      .channel("growmore-admin-realtime-feed")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders" },
@@ -2817,7 +2817,7 @@ export default function GlowMoreAdminPage() {
     const formattedSubtitle =
       specSteps.length > 0
         ? specSteps.join("\n")
-        : pSubtitle.trim() || "Official GlowMore Product";
+        : pSubtitle.trim() || "Official GrowMore Product";
 
     const rawBadge = pBadge.trim();
     const finalBadge = pIsBestSeller
@@ -3026,12 +3026,12 @@ export default function GlowMoreAdminPage() {
             <div className="space-y-4">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-extrabold uppercase tracking-wider text-[#FCD34D]">
                 <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                GlowMore Studio
+                GrowMore Studio
               </div>
 
               <div>
                 <h1 className="text-3xl font-black tracking-tight">
-                  Glow<span className="text-[#FCD34D]">More</span>
+                  Grow<span className="text-[#FCD34D]">More</span>
                 </h1>
                 <p className="text-xs text-purple-100/85 mt-2 leading-relaxed">
                   Manage products, collections, banners, live customer orders,
@@ -3131,7 +3131,7 @@ export default function GlowMoreAdminPage() {
               </button>
 
               <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
-                <span>GlowMore Storefront</span>
+                <span>GrowMore Storefront</span>
                 <Link
                   href="/"
                   className="font-bold text-[#3B0764] hover:underline"
@@ -3290,7 +3290,7 @@ export default function GlowMoreAdminPage() {
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/10">
             <div>
               <span className="font-black text-2xl tracking-tight block leading-none">
-                Glow<span className="text-[#FCD34D]">More</span>
+                Grow<span className="text-[#FCD34D]">More</span>
               </span>
               <span className="text-[11px] text-purple-200/80 font-semibold mt-1 block">
                 Admin Control Panel
@@ -3402,7 +3402,7 @@ export default function GlowMoreAdminPage() {
             <div className="flex items-center gap-3">
               <div className="lg:hidden flex items-center gap-2 bg-[#3B0764] text-white px-3 py-1.5 rounded-xl">
                 <span className="font-black text-sm tracking-tight">
-                  Glow<span className="text-[#FCD34D]">More</span>
+                  Grow<span className="text-[#FCD34D]">More</span>
                 </span>
               </div>
               <div>
@@ -3555,7 +3555,7 @@ export default function GlowMoreAdminPage() {
                     <input
                       type="text"
                       required
-                      placeholder="https://pub-xxxx.r2.dev/app-releases/glowmore.apk"
+                      placeholder="https://pub-xxxx.r2.dev/app-releases/growmore.apk"
                       value={appConfig.downloadUrl}
                       onChange={(e) =>
                         setAppConfig((prev) => ({
@@ -4851,7 +4851,7 @@ export default function GlowMoreAdminPage() {
             </div>
           )}
 
-          {/* TAB 5: 4 #GlowMoreFanZ SCREENS */}
+          {/* TAB 5: 4 #GrowMoreFanZ SCREENS */}
           {tab === "fanz" && (
             <form
               onSubmit={handleSaveFanZScreens}
@@ -4860,7 +4860,7 @@ export default function GlowMoreAdminPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-black uppercase text-[#3B0764]">
-                    #GlowMoreFanZ — 4 Screens Video &amp; Best Seller Fallback
+                    #GrowMoreFanZ — 4 Screens Video &amp; Best Seller Fallback
                   </h2>
                   <p className="text-xs text-gray-500 mt-0.5">
                     In 4 screens mein aap video set kar sakte hain (Supabase mein

@@ -279,7 +279,7 @@ export default function ProductGrid({
       return {
         id: prod?.id ?? idx + 1,
         product: prod,
-        name: prod?.name ?? `GlowMore Gear #0${idx + 1}`,
+        name: prod?.name ?? `GrowMore Gear #0${idx + 1}`,
         salePrice: prod?.salePrice ?? 2499,
         originalPrice: prod?.originalPrice ?? 0,
         emoji: prod?.emoji ?? "🎧",
@@ -610,10 +610,10 @@ export default function ProductGrid({
         </div>
       )}
 
-      {/* Introducing #GlowMoreFanZ Strip */}
+      {/* Introducing #GrowMoreFanZ Strip */}
       <div id="deals-section" className="max-w-6xl mx-auto pt-1 space-y-3.5">
         <h2 className="text-center text-lg sm:text-xl font-black text-white tracking-tight">
-          Introducing <span className="text-[#38BDF8]">#GlowMoreFanZ</span>
+          Introducing <span className="text-[#38BDF8]">#GrowMoreFanZ</span>
         </h2>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
