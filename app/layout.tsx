@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 const WEBTAB_LOGO_URL = "/webtab_logo.png?v=3";
 
 export const metadata: Metadata = {
-  title: "GLOW MORE AUDIO & ACCESSORIES — Smart Accessories. Better Life.",
+  title: "GROW MORE AUDIO & ACCESSORIES — Smart Accessories. Better Life.",
   description:
     "Shop premium earbuds, power banks, smart watches, and mobile accessories across Pakistan with Cash on Delivery.",
   icons: {
